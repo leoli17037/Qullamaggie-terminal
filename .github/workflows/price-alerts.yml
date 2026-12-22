@@ -2,7 +2,7 @@ name: Qullamaggie Price Alerts
 
 on:
   schedule:
-    - cron: '*/30 14-21 * * 1-5'
+    - cron: '*/5 14-21 * * 1-5'
   workflow_dispatch:
 
 permissions:
