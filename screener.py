@@ -11,6 +11,8 @@ def screen(symbols):
     for sym in symbols:
         df = yf.download(sym, period='1y', progress=False, auto_adjust=True)
         if len(df) < 60: continue
+        if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
         close = float(df['Close'].iloc[-1])
         avg_vol = float(df['Volume'].tail(20).mean())
         if close < 5 or avg_vol < 500_000: continue
