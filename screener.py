@@ -1,6 +1,7 @@
 """Free LONG-ONLY Qullamaggie Screener (yfinance) — Zero TradingView."""
 import json, datetime
 import numpy as np
+import pandas as pd
 import yfinance as yf
 
 UNIVERSE = ['PANW', 'FTNT', 'CRWD', 'ZS', 'NET', 'NVDA', 'AVGO', 'FIX', 'HWM', 'VRT']
@@ -12,7 +13,7 @@ def screen(symbols):
         df = yf.download(sym, period='1y', progress=False, auto_adjust=True)
         if len(df) < 60: continue
         if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
+            df.columns = df.columns.get_level_values(0)
         close = float(df['Close'].iloc[-1])
         avg_vol = float(df['Volume'].tail(20).mean())
         if close < 5 or avg_vol < 500_000: continue
@@ -46,4 +47,8 @@ def screen(symbols):
     return out
 
 if __name__ == '__main__':
-    print(json.dumps(screen(UNIVERSE), indent=2))
+    results = screen(UNIVERSE)
+    with open("screener_results.json", "w") as f:
+       json.dump(results, f, indent=2)
+    print(json.dumps(results, indent=2))
+
