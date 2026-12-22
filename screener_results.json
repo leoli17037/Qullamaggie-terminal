@@ -1,0 +1,112 @@
+[
+  {
+    "ticker": "PANW",
+    "sector": "Technology / Cybersecurity",
+    "sector_strength": "Leading",
+    "status": "WATCHING",
+    "setup_type": "VCP",
+    "score": 75,
+    "grade_tier": "A-Tier (Strong)",
+    "entry_trigger": 504.0,
+    "stop_loss": 478.55,
+    "target_1": 554.9,
+    "target_2": 605.8,
+    "current_price": 494.0,
+    "adr_pct": 5.05,
+    "stop_adr_ratio": 1.0,
+    "risk_flags": [
+      "Verify earnings & SEC Form 4/S-3 manually"
+    ],
+    "reasoning": "Near 52W high momentum candidate.",
+    "notes": "Auto-screened via yfinance.",
+    "date_added": "2026-12-22"
+  },
+  {
+    "ticker": "FTNT",
+    "sector": "Technology / Cybersecurity",
+    "sector_strength": "Leading",
+    "status": "WATCHING",
+    "setup_type": "VCP",
+    "score": 75,
+    "grade_tier": "A-Tier (Strong)",
+    "entry_trigger": 197.14,
+    "stop_loss": 185.52,
+    "target_1": 220.38,
+    "target_2": 243.62,
+    "current_price": 195.81,
+    "adr_pct": 5.89,
+    "stop_adr_ratio": 1.0,
+    "risk_flags": [
+      "Verify earnings & SEC Form 4/S-3 manually"
+    ],
+    "reasoning": "Near 52W high momentum candidate.",
+    "notes": "Auto-screened via yfinance.",
+    "date_added": "2026-12-22"
+  },
+  {
+    "ticker": "CRWD",
+    "sector": "Unknown",
+    "sector_strength": "Leading",
+    "status": "WATCHING",
+    "setup_type": "VCP",
+    "score": 75,
+    "grade_tier": "A-Tier (Strong)",
+    "entry_trigger": 263.16,
+    "stop_loss": 248.23,
+    "target_1": 293.02,
+    "target_2": 322.88,
+    "current_price": 253.65,
+    "adr_pct": 5.67,
+    "stop_adr_ratio": 1.0,
+    "risk_flags": [
+      "Verify earnings & SEC Form 4/S-3 manually"
+    ],
+    "reasoning": "Near 52W high momentum candidate.",
+    "notes": "Auto-screened via yfinance.",
+    "date_added": "2026-12-22"
+  },
+  {
+    "ticker": "ZS",
+    "sector": "Unknown",
+    "sector_strength": "Leading",
+    "status": "WATCHING",
+    "setup_type": "VCP",
+    "score": 75,
+    "grade_tier": "A-Tier (Strong)",
+    "entry_trigger": 293.79,
+    "stop_loss": 277.31,
+    "target_1": 326.75,
+    "target_2": 359.71,
+    "current_price": 282.89,
+    "adr_pct": 5.61,
+    "stop_adr_ratio": 1.0,
+    "risk_flags": [
+      "Verify earnings & SEC Form 4/S-3 manually"
+    ],
+    "reasoning": "Near 52W high momentum candidate.",
+    "notes": "Auto-screened via yfinance.",
+    "date_added": "2026-12-22"
+  },
+  {
+    "ticker": "NET",
+    "sector": "Unknown",
+    "sector_strength": "Leading",
+    "status": "WATCHING",
+    "setup_type": "VCP",
+    "score": 75,
+    "grade_tier": "A-Tier (Strong)",
+    "entry_trigger": 398.4,
+    "stop_loss": 374.5,
+    "target_1": 446.2,
+    "target_2": 494.0,
+    "current_price": 386.26,
+    "adr_pct": 6.95,
+    "stop_adr_ratio": 0.86,
+    "risk_flags": [
+      "Verify earnings & SEC Form 4/S-3 manually"
+    ],
+    "reasoning": "Near 52W high momentum candidate.",
+    "notes": "Auto-screened via yfinance.",
+    "date_added": "2026-12-22"
+  }
+]
