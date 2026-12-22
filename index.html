@@ -331,6 +331,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <button id="btn-load-repo" class="btn btn-green" type="button" title="Fetch ./screener_results.json from GitHub Pages repo">Load Latest Repo Scan</button>
         <button id="btn-sample-toggle" class="btn btn-amber" type="button">Load Sample Data</button>
         <button id="btn-add-setup" class="btn btn-primary" type="button">+ Add Setup</button>
         <button id="btn-import-json" class="btn" type="button">Import JSON</button>
@@ -457,7 +458,11 @@
     defaultSectorStrength: "Leading",
     stopMode: "Adaptive",
     riskPerTrade: 250,
-    showRules: false
+    showRules: false,
+    regimeSource: "auto",
+    scanAsOf: "",
+    spyNote: "",
+    qqqNote: ""
   };
 
   var SAMPLE_DATA = [
@@ -652,27 +657,71 @@
     "]";
 
   var YFINANCE_SCRIPT =
-    "\"\"\"Free LONG-ONLY Qullamaggie Screener (yfinance) — Zero TradingView.\"\"\"\n" +
+    "\"\"\"Free LONG-ONLY Qullamaggie Screener (screener.py) — Zero TradingView.\n" +
+    "Analyzes SPY/QQQ vs 10 EMA / 20 EMA / 50 SMA, flattens yfinance MultiIndex,\n" +
+    "and writes { meta, setups } to screener_results.json for GitHub Pages.\"\"\"\n" +
     "import json, datetime\n" +
     "import numpy as np\n" +
+    "import pandas as pd\n" +
     "import yfinance as yf\n\n" +
-    "UNIVERSE = ['PANW', 'FTNT', 'CRWD', 'ZS', 'NET', 'NVDA', 'AVGO', 'FIX', 'HWM', 'VRT']\n" +
-    "SECTOR_MAP = {'PANW': 'Technology / Cybersecurity', 'FTNT': 'Technology / Cybersecurity'}\n\n" +
+    "UNIVERSE = ['CSCO', 'PANW', 'FTNT', 'CRWD', 'ANET', 'NET', 'AVGO', 'FIX', 'HWM', 'VRT']\n" +
+    "SECTOR_MAP = {\n" +
+    "    'CSCO': 'Technology / Networking & Security',\n" +
+    "    'PANW': 'Technology / Cybersecurity',\n" +
+    "    'FTNT': 'Technology / Cybersecurity',\n" +
+    "    'CRWD': 'Technology / Cybersecurity',\n" +
+    "    'ANET': 'Technology / Networking & AI Infrastructure',\n" +
+    "    'NET': 'Technology / Cloud & Cybersecurity',\n" +
+    "}\n\n" +
+    "def fetch_ohlcv(sym, period='1y'):\n" +
+    "    df = yf.download(sym, period=period, progress=False, auto_adjust=True)\n" +
+    "    if df is None or df.empty:\n" +
+    "        return pd.DataFrame()\n" +
+    "    if isinstance(df.columns, pd.MultiIndex):\n" +
+    "        df.columns = df.columns.get_level_values(0)\n" +
+    "    return df.dropna()\n\n" +
+    "def index_status(sym):\n" +
+    "    df = fetch_ohlcv(sym, period='6mo')\n" +
+    "    if len(df) < 55:\n" +
+    "        return 0, sym + ': insufficient data'\n" +
+    "    c = df['Close']\n" +
+    "    last = float(c.iloc[-1])\n" +
+    "    ema10 = float(c.ewm(span=10, adjust=False).mean().iloc[-1])\n" +
+    "    ema20 = float(c.ewm(span=20, adjust=False).mean().iloc[-1])\n" +
+    "    sma50 = float(c.rolling(50).mean().iloc[-1])\n" +
+    "    pts = int(last > ema10) + int(last > ema20) + int(last > sma50)\n" +
+    "    note = f'{sym} {last:.2f} | 10EMA {ema10:.2f} | 20EMA {ema20:.2f} | 50SMA {sma50:.2f}'\n" +
+    "    return pts, note\n\n" +
+    "def detect_regime():\n" +
+    "    sp, spy_note = index_status('SPY')\n" +
+    "    qp, qqq_note = index_status('QQQ')\n" +
+    "    total = sp + qp\n" +
+    "    if total >= 6:\n" +
+    "        regime = 'Risk-On'\n" +
+    "    elif total >= 3:\n" +
+    "        regime = 'Cautious'\n" +
+    "    else:\n" +
+    "        regime = 'Risk-Off'\n" +
+    "    return regime, spy_note, qqq_note\n\n" +
     "def screen(symbols):\n" +
     "    out = []\n" +
+    "    today = str(datetime.date.today())\n" +
     "    for sym in symbols:\n" +
-    "        df = yf.download(sym, period='1y', progress=False, auto_adjust=True)\n" +
-    "        if len(df) < 60: continue\n" +
+    "        df = fetch_ohlcv(sym, period='1y')\n" +
+    "        if len(df) < 60:\n" +
+    "            continue\n" +
     "        close = float(df['Close'].iloc[-1])\n" +
     "        avg_vol = float(df['Volume'].tail(20).mean())\n" +
-    "        if close < 5 or avg_vol < 500_000: continue\n" +
+    "        if close < 5.0 or avg_vol < 500_000:\n" +
+    "            continue\n" +
     "        hi52 = float(df['High'].max())\n" +
-    "        if close < hi52 * 0.85: continue\n" +
-    "        adr = float(((df['High'] - df['Low']) / df['Low']).tail(14).mean() * 100)\n" +
+    "        if close < hi52 * 0.85:\n" +
+    "            continue\n" +
+    "        adr = float(((df['High'] - df['Low']) / df['Low']).tail(14).mean() * 100.0)\n" +
     "        trig = round(float(df['High'].tail(10).max()) * 1.001, 2)\n" +
-    "        stop = round(trig * (1 - min(adr, 6.0) / 100.0), 2)\n" +
+    "        stop = round(trig * (1.0 - min(adr, 6.0) / 100.0), 2)\n" +
     "        risk = trig - stop\n" +
-    "        ratio = round(((risk / trig) * 100) / adr, 2) if adr > 0 else None\n" +
+    "        ratio = round(((risk / trig) * 100.0) / adr, 2) if adr > 0 else None\n" +
     "        out.append({\n" +
     "            'ticker': sym,\n" +
     "            'sector': SECTOR_MAP.get(sym, 'Unknown'),\n" +
@@ -691,11 +740,31 @@
     "            'risk_flags': ['Verify earnings & SEC Form 4/S-3 manually'],\n" +
     "            'reasoning': 'Near 52W high momentum candidate.',\n" +
     "            'notes': 'Auto-screened via yfinance.',\n" +
-    "            'date_added': str(datetime.date.today())\n" +
+    "            'date_added': today\n" +
     "        })\n" +
     "    return out\n\n" +
     "if __name__ == '__main__':\n" +
-    "    print(json.dumps(screen(UNIVERSE), indent=2))\n";
+    "    regime, spy_note, qqq_note = detect_regime()\n" +
+    "    setups = screen(UNIVERSE)\n" +
+    "    counts = {}\n" +
+    "    for s in setups:\n" +
+    "        k = s.get('sector_strength', 'Neutral')\n" +
+    "        counts[k] = counts.get(k, 0) + 1\n" +
+    "    def_sec = max(counts, key=counts.get) if counts else 'Leading'\n" +
+    "    payload = {\n" +
+    "        'meta': {\n" +
+    "            'market_regime': regime,\n" +
+    "            'default_sector_strength': def_sec,\n" +
+    "            'stop_mode': 'adaptive',\n" +
+    "            'as_of': str(datetime.date.today()),\n" +
+    "            'spy_note': spy_note,\n" +
+    "            'qqq_note': qqq_note\n" +
+    "        },\n" +
+    "        'setups': setups\n" +
+    "    }\n" +
+    "    with open('screener_results.json', 'w', encoding='utf-8') as f:\n" +
+    "        json.dump(payload, f, indent=2)\n" +
+    "    print(f'Wrote {len(setups)} setups | regime={regime} | sector={def_sec} -> screener_results.json')\n";
 
   var state = {
     records: [],
@@ -932,6 +1001,133 @@
     };
   }
 
+
+  function inferMajoritySectorStrength(list) {
+    var counts = { Leading: 0, Neutral: 0, Lagging: 0 };
+    var i, ss;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].status === "WATCHING") {
+        ss = list[i].sector_strength;
+        if (ss === "Leading" || ss === "Neutral" || ss === "Lagging") counts[ss]++;
+      }
+    }
+    if (counts.Leading === 0 && counts.Neutral === 0 && counts.Lagging === 0) {
+      return "Leading";
+    }
+    if (counts.Leading >= counts.Neutral && counts.Leading >= counts.Lagging) return "Leading";
+    if (counts.Neutral >= counts.Lagging) return "Neutral";
+    return "Lagging";
+  }
+
+  function normalizeRegime(v) {
+    var s = String(v || "").toLowerCase();
+    if (s.indexOf("on") !== -1) return "Risk-On";
+    if (s.indexOf("off") !== -1) return "Risk-Off";
+    if (s.indexOf("caut") !== -1) return "Cautious";
+    return null;
+  }
+
+  function normalizeStopMode(v) {
+    var s = String(v || "").toLowerCase();
+    if (s.indexOf("strict") !== -1) return "Strict";
+    if (s.indexOf("manual") !== -1) return "Manual";
+    return "Adaptive";
+  }
+
+  function normalizeSectorStr(v) {
+    var s = String(v || "").toLowerCase();
+    if (s === "leading") return "Leading";
+    if (s === "neutral") return "Neutral";
+    if (s === "lagging") return "Lagging";
+    return null;
+  }
+
+  function applyImportPayload(parsed, replaceMode) {
+    var meta = null;
+    var arr = [];
+    if (Array.isArray(parsed)) {
+      arr = parsed;
+    } else if (parsed && typeof parsed === "object") {
+      if (parsed.meta && typeof parsed.meta === "object") meta = parsed.meta;
+      if (Array.isArray(parsed.setups)) arr = parsed.setups;
+      else if (Array.isArray(parsed.records)) arr = parsed.records;
+      else if (parsed.ticker) arr = [parsed];
+    }
+
+    var imported = [];
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i] && arr[i].ticker) imported.push(normalizeRecord(arr[i]));
+    }
+
+    if (replaceMode) {
+      state.records = imported;
+    } else {
+      for (var j = imported.length - 1; j >= 0; j--) {
+        state.records.unshift(imported[j]);
+      }
+    }
+
+    // Auto-determine Market Regime, Default Sector Strength & Stop Mode
+    if (meta) {
+      var rNorm = normalizeRegime(meta.market_regime);
+      if (rNorm) state.settings.marketRegime = rNorm;
+      var sNorm = normalizeSectorStr(meta.default_sector_strength);
+      state.settings.defaultSectorStrength = sNorm || inferMajoritySectorStrength(state.records);
+      state.settings.stopMode = meta.stop_mode ? normalizeStopMode(meta.stop_mode) : "Adaptive";
+      state.settings.scanAsOf = meta.as_of ? String(meta.as_of) : todayISO();
+      state.settings.spyNote = meta.spy_note ? String(meta.spy_note) : "";
+      state.settings.qqqNote = meta.qqq_note ? String(meta.qqq_note) : "";
+      state.settings.regimeSource = "auto";
+    } else {
+      // Plain array without meta: infer default sector strength & default stop mode to Adaptive
+      state.settings.defaultSectorStrength = inferMajoritySectorStrength(state.records);
+      state.settings.stopMode = "Adaptive";
+      state.settings.scanAsOf = todayISO();
+      state.settings.spyNote = "";
+      state.settings.qqqNote = "";
+      state.settings.regimeSource = "auto";
+    }
+
+    // Auto-apply adaptive suggested stops to newly imported WATCHING setups
+    if (state.settings.stopMode === "Adaptive") {
+      for (var k = 0; k < imported.length; k++) {
+        if (imported[k].status === "WATCHING") {
+          var a = calcAdaptive(imported[k]);
+          if (a.needsTighten && a.sugStop !== null) {
+            imported[k].stop_loss = a.sugStop;
+            imported[k].target_1 = a.tp1 !== null ? Math.round(a.tp1 * 100) / 100 : imported[k].target_1;
+            imported[k].target_2 = a.tp2 !== null ? Math.round(a.tp2 * 100) / 100 : imported[k].target_2;
+            imported[k].stop_adr_ratio = a.sugRatio !== null ? Math.round(a.sugRatio * 100) / 100 : imported[k].stop_adr_ratio;
+          }
+        }
+      }
+    }
+
+    return imported.length;
+  }
+
+  function loadLatestRepoScan() {
+    if (typeof fetch !== "function") {
+      toast("Fetch unavailable here — use Import JSON to paste screener_results.json.", "err");
+      return;
+    }
+    fetch("./screener_results.json", { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        var added = applyImportPayload(data, false);
+        state.activeTab = "watchlist";
+        saveState();
+        render();
+        toast("Loaded " + added + " setup" + (added === 1 ? "" : "s") + " from screener_results.json.", "ok");
+      })
+      .catch(function () {
+        toast("No ./screener_results.json found (expected in preview/file://). Use Import JSON or host on GitHub Pages.", "err");
+      });
+  }
+
   function hasSample() {
     for (var i = 0; i < state.records.length; i++) {
       if (state.records[i].is_sample) return true;
@@ -1041,6 +1237,11 @@
     var el = document.getElementById("regime-bar");
     if (!el) return;
     var s = state.settings;
+    var isAuto = s.regimeSource !== "manual";
+    var srcBadge = isAuto
+      ? "<span class='badge badge-green'>Auto (from scan)</span>"
+      : "<span class='badge badge-amber'>Manual Override</span> <button id='btn-reset-auto' class='btn btn-sm' type='button'>Reset Auto</button>";
+
     var regBtns = ["Risk-On", "Cautious", "Risk-Off"].map(function (r) {
       var cls = "";
       if (s.marketRegime === r) cls = r === "Risk-On" ? "active-green" : (r === "Cautious" ? "active-amber" : "active-red");
@@ -1059,6 +1260,15 @@
       return "<button type='button' data-stopmode='" + m[0] + "' class='" + (s.stopMode === m[0] ? "active" : "") + "'>" + m[1] + "</button>";
     }).join("");
 
+    var metaLine = "";
+    if (s.scanAsOf || s.spyNote || s.qqqNote) {
+      var parts = [];
+      if (s.scanAsOf) parts.push("As of " + esc(s.scanAsOf));
+      if (s.spyNote) parts.push(esc(s.spyNote));
+      if (s.qqqNote) parts.push(esc(s.qqqNote));
+      metaLine = "<div style='margin-top:8px;font-size:11px;color:var(--muted);'>" + parts.join(" &middot; ") + "</div>";
+    }
+
     var rulesHtml = "";
     if (s.showRules) {
       rulesHtml =
@@ -1071,18 +1281,23 @@
     }
 
     el.innerHTML =
+      "<div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;'>" +
+        "<span class='ctrl-label' style='color:#cbd5e1;'>Market &amp; Stop Conditions</span>" +
+        srcBadge +
+        "<button id='btn-rules-toggle' class='btn btn-sm' type='button' style='margin-left:auto;'>" + (s.showRules ? "Hide Rules" : "Stop Rules") + "</button>" +
+      "</div>" +
       "<div class='regime-row'>" +
         "<div class='ctrl-group'><span class='ctrl-label'>Market</span><div class='seg'>" + regBtns + "</div></div>" +
         "<div class='ctrl-group'><span class='ctrl-label'>Default Sector</span><div class='seg'>" + secBtns + "</div></div>" +
         "<div class='ctrl-group'><span class='ctrl-label'>Stop Mode</span><div class='seg'>" + modeBtns + "</div></div>" +
         "<div class='ctrl-group'><label class='ctrl-label' for='risk-input'>Risk/Trade ($)</label><input id='risk-input' class='input input-sm mono' type='number' min='10' step='10' value='" + esc(s.riskPerTrade) + "' /></div>" +
-        "<button id='btn-rules-toggle' class='btn btn-sm' type='button' style='margin-left:auto;'>" + (s.showRules ? "Hide Rules" : "Stop Rules") + "</button>" +
-      "</div>" + rulesHtml;
+      "</div>" + metaLine + rulesHtml;
 
     var rBtns = el.querySelectorAll("[data-regime]");
     for (var i = 0; i < rBtns.length; i++) {
       rBtns[i].onclick = function () {
         state.settings.marketRegime = this.getAttribute("data-regime");
+        state.settings.regimeSource = "manual";
         saveState(); render();
       };
     }
@@ -1090,6 +1305,7 @@
     for (var j = 0; j < sBtns.length; j++) {
       sBtns[j].onclick = function () {
         state.settings.defaultSectorStrength = this.getAttribute("data-defsector");
+        state.settings.regimeSource = "manual";
         saveState(); render();
       };
     }
@@ -1097,7 +1313,18 @@
     for (var n = 0; n < mBtns.length; n++) {
       mBtns[n].onclick = function () {
         state.settings.stopMode = this.getAttribute("data-stopmode");
+        state.settings.regimeSource = "manual";
         saveState(); render();
+      };
+    }
+    var ra = document.getElementById("btn-reset-auto");
+    if (ra) {
+      ra.onclick = function () {
+        state.settings.defaultSectorStrength = inferMajoritySectorStrength(state.records);
+        state.settings.stopMode = "Adaptive";
+        state.settings.regimeSource = "auto";
+        saveState(); render();
+        toast("Reset to Auto (from scan).", "ok");
       };
     }
     var ri = document.getElementById("risk-input");
@@ -1667,26 +1894,19 @@
   function showImportModal() {
     openModal(
       "<h3>Import Screener JSON</h3>" +
-      "<p style='margin:0 0 8px;font-size:12px;color:var(--muted);'>Paste the JSON array returned by the daily screener (supports <span class='mono'>sector</span>, <span class='mono'>sector_strength</span>, <span class='mono'>adr_pct</span>, <span class='mono'>stop_adr_ratio</span>).</p>" +
-      "<textarea id='imp-text' class='textarea mono' rows='9' style='width:100%;' placeholder='[{\"ticker\":\"FTNT\",\"sector\":\"Technology / Cybersecurity\",...}]'></textarea>" +
-      "<div class='modal-foot'><button type='button' class='btn' data-close-modal>Cancel</button><button type='button' class='btn btn-primary' id='imp-go'>Import</button></div>"
+      "<p style='margin:0 0 8px;font-size:12px;color:var(--muted);'>Accepts either a plain JSON array of setups OR a <span class='mono'>{ &quot;meta&quot;: {...}, &quot;setups&quot;: [...] }</span> object (auto-sets Market Regime, Default Sector &amp; Adaptive Stop Mode).</p>" +
+      "<textarea id='imp-text' class='textarea mono' rows='9' style='width:100%;' placeholder='{ &quot;meta&quot;: { &quot;market_regime&quot;: &quot;Cautious&quot; }, &quot;setups&quot;: [...] }'></textarea>" +
+      "<div class='modal-foot'><button type='button' class='btn' data-close-modal>Cancel</button><button type='button' class='btn btn-primary' id='imp-go'>Import &amp; Auto-Configure</button></div>"
     );
     document.getElementById("imp-go").onclick = function () {
       var raw = document.getElementById("imp-text").value.trim();
       if (!raw) return;
       try {
         var parsed = JSON.parse(raw);
-        var arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.records) ? parsed.records : [parsed]);
-        var added = 0;
-        for (var i = 0; i < arr.length; i++) {
-          if (arr[i] && arr[i].ticker) {
-            state.records.unshift(normalizeRecord(arr[i]));
-            added++;
-          }
-        }
+        var added = applyImportPayload(parsed, false);
         state.activeTab = "watchlist";
         saveState(); closeModal(); render();
-        toast("Imported " + added + " record" + (added === 1 ? "" : "s") + ".", "ok");
+        toast("Imported " + added + " record" + (added === 1 ? "" : "s") + " (Auto mode active).", "ok");
       } catch (e) {
         toast("Invalid JSON: " + e.message, "err");
       }
@@ -1753,6 +1973,8 @@
         };
       }
 
+      var bRepo = document.getElementById("btn-load-repo");
+      if (bRepo) bRepo.onclick = loadLatestRepoScan;
       var bSample = document.getElementById("btn-sample-toggle");
       if (bSample) bSample.onclick = toggleSampleData;
       var bBanner = document.getElementById("btn-banner-clear");
