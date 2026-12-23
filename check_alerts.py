@@ -86,7 +86,7 @@ def main():
                 )
                 sent[key] = today
 
-        if stop is not None and price <= float(stop):
+        if status in ("OPEN", "ENTERED") and stop is not None and price <= float(stop):
             key = f"{today}:{ticker}:STOP:{float(stop):.2f}"
             if key not in sent:
                 send_discord(
