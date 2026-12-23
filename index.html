@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
-<title>Qullamaggie Swing Terminal v5</title>
+<title>Qullamaggie Swing Terminal v6</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
@@ -310,6 +310,18 @@
     padding: 12px 14px; border-radius: 10px; background: #2a0c16;
     border: 1px solid #fb7185; color: #fecdd3; font-size: 12px;
   }
+
+  .phase-row { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-top:8px; padding-top:8px; border-top:1px solid #1e293b; }
+  .trail-box { margin-top:8px; padding:8px 10px; border-radius:8px; background:#0f172a; border:1px solid #1e293b; }
+  .trail-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .warn-pill { display:inline-block; margin-top:6px; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.45); }
+  .tranches-box { margin-top:8px; padding:8px 10px; border-radius:8px; background:#0b1120; border:1px solid #1e293b; font-size:11px; color:#94a3b8; }
+  .tranche-item { display:flex; justify-content:space-between; gap:6px; padding:2px 0; border-bottom:1px dashed #1e293b; }
+  .tranche-item:last-child { border-bottom:none; }
+  .btn-amber-soft { background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.45); }
+  .btn-sky-soft { background:rgba(56,189,248,0.14); color:#38bdf8; border:1px solid rgba(56,189,248,0.4); }
+  .btn-purple-soft { background:rgba(167,139,250,0.14); color:#c4b5fd; border:1px solid rgba(167,139,250,0.4); }
+  .preview-box { margin-top:10px; padding:10px; border-radius:8px; background:#0f172a; border:1px solid #334155; font-size:12px; line-height:1.5; }
 </style>
 </head>
 <body>
@@ -324,7 +336,7 @@
         </div>
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h1>Qullamaggie Swing Terminal v5</h1>
+            <h1>Qullamaggie Swing Terminal v6</h1>
             <span id="mode-pill" class="badge hidden"></span>
           </div>
           <p>Long-Only &middot; Adaptive ADR Stops &middot; Finviz / yfinance / SEC EDGAR &middot; Zero-CDN Offline Ready</p>
@@ -624,7 +636,7 @@
     "- Exit note: Choppy tape -> sell 1/3 at 2.0R (TP1) & raise stop to BE. Strong trending tape -> classic 3-5 day partial + trail remaining 2/3 below 10-day SMA daily close.\n\n" +
     "### 4. Risk Audit (flag missing data honestly)\n" +
     "- Upcoming earnings within 5 trading days, active ATM/S-3/424B dilution, cash runway <12M, 30D Form 4 insider clusters, short float (>10%).\n\n" +
-    "### 5. Required JSON Output (Importable into Qullamaggie Swing Terminal v5)\n" +
+    "### 5. Required JSON Output (Importable into Qullamaggie Swing Terminal v6)\n" +
     "[\n" +
     "  {\n" +
     "    \"ticker\": \"SYMBOL\",\n" +
@@ -775,6 +787,24 @@
     rec.reasoning = rec.reasoning || "";
     rec.notes = rec.notes || "";
     rec.date_added = rec.date_added || todayISO();
+    rec.entry_date = rec.entry_date || rec.date_added;
+    rec.trail_mode = (rec.trail_mode === "SMA10" || rec.trail_mode === "SMA20") ? rec.trail_mode : "HARD";
+    rec.trail_ma = num(rec.trail_ma);
+    rec.parent_id = rec.parent_id || null;
+    rec.partials_taken = num(rec.partials_taken) || 0;
+    if (Array.isArray(rec.tranches) && rec.tranches.length > 0) {
+      rec.tranches = rec.tranches.map(function (t) {
+        return {
+          date: t.date || rec.entry_date,
+          price: num(t.price),
+          shares: num(t.shares) || 0,
+          note: t.note ? String(t.note) : "",
+          type: (String(t.type || "INITIAL").toUpperCase() === "ADD") ? "ADD" : "INITIAL"
+        };
+      }).filter(function (t) { return t.price !== null && t.shares > 0; });
+    } else {
+      rec.tranches = [];
+    }
     return rec;
   }
 
@@ -871,7 +901,7 @@
         var cp = r.current_price !== null ? r.current_price : ep;
         var sh = r.shares || 0;
         if (ep !== null && cp !== null && sh > 0) unrealisedPnL += (cp - ep) * sh;
-      } else if (r.status === "STOPPED_OUT" || r.status === "CLOSED") {
+      } else if (r.status === "STOPPED_OUT" || r.status === "CLOSED" || r.status === "CLOSED_PARTIAL") {
         realisedCount++;
         var ep2 = r.entry_price !== null ? r.entry_price : r.entry_trigger;
         var xp = r.exit_price !== null ? r.exit_price : r.stop_loss;
@@ -886,6 +916,154 @@
     };
   }
 
+
+
+  function ensureTranches(r) {
+    if (Array.isArray(r.tranches) && r.tranches.length > 0) {
+      return r.tranches.slice();
+    }
+    var ep = r.entry_price !== null ? r.entry_price : r.entry_trigger;
+    var sh = r.shares || 0;
+    if (ep !== null && sh > 0) {
+      return [{ date: r.entry_date || r.date_added || todayISO(), price: ep, shares: sh, note: "Initial entry", type: "INITIAL" }];
+    }
+    return [];
+  }
+
+  function getTradePhase(r) {
+    if (r.trail_mode === "SMA10") {
+      return { label: "Trailing 10D SMA", cls: "badge-sky" };
+    }
+    if (r.trail_mode === "SMA20") {
+      return { label: "Trailing 20D SMA", cls: "badge-sky" };
+    }
+    if (r.trail_ma !== null && r.trail_ma > 0) {
+      return { label: "Trailing SMA", cls: "badge-sky" };
+    }
+    var ep = r.entry_price !== null ? r.entry_price : r.entry_trigger;
+    if (ep !== null && r.stop_loss !== null && r.stop_loss >= ep) {
+      return { label: "Risk-Free / BE Locked", cls: "badge-green" };
+    }
+    return { label: "Initial Hold (Days 1–3)", cls: "badge-amber" };
+  }
+
+  function getCombinedRisk(r) {
+    var ep = r.entry_price !== null ? r.entry_price : r.entry_trigger;
+    var sh = r.shares || 0;
+    if (ep === null || r.stop_loss === null || sh <= 0) {
+      return { label: "Risk Unset", cls: "badge-slate", amount: 0 };
+    }
+    var diff = (r.stop_loss - ep) * sh;
+    if (Math.abs(diff) < 0.01) {
+      return { label: "Free Roll ($0 risk)", cls: "badge-green", amount: 0 };
+    }
+    if (diff > 0) {
+      return { label: "Profit Locked (" + fmtMoney(diff, true) + ")", cls: "badge-green", amount: diff };
+    }
+    return { label: "Risk Open (" + fmtMoney(diff, true) + ")", cls: "badge-red", amount: diff };
+  }
+
+  function calcPyramidPreview(r, addPrice, addShares, newFlagStop) {
+    var ep = r.entry_price !== null ? r.entry_price : (r.entry_trigger || 0);
+    var curSh = r.shares || 0;
+    var ap = num(addPrice);
+    var ash = Math.floor(num(addShares) || 0);
+    var nfs = num(newFlagStop);
+    if (ap === null || ap <= 0 || ash <= 0) {
+      return null;
+    }
+    var totalShares = curSh + ash;
+    var newAvg = totalShares > 0 ? Math.round(((ep * curSh + ap * ash) / totalShares) * 100) / 100 : ap;
+    var curStop = r.stop_loss;
+    var recStop = curStop;
+    if (nfs !== null && nfs > 0) {
+      recStop = (curStop !== null) ? Math.max(curStop, nfs) : nfs;
+    }
+    var wasRiskFree = (curStop !== null && ep > 0 && curStop >= ep);
+    var netRisk = (recStop !== null) ? Math.round((recStop - newAvg) * totalShares * 100) / 100 : null;
+    var turnsNetLoser = wasRiskFree && recStop !== null && recStop < newAvg;
+    var largeAddWarn = curSh > 0 && ash > curSh * 0.5;
+    return {
+      newAvg: newAvg,
+      totalShares: totalShares,
+      recStop: recStop !== null ? Math.round(recStop * 100) / 100 : null,
+      netRisk: netRisk,
+      turnsNetLoser: turnsNetLoser,
+      largeAddWarn: largeAddWarn,
+      wasRiskFree: wasRiskFree
+    };
+  }
+
+  function applyPartialScaleOut(r, sellShares, exitPrice, moveStopToBE) {
+    var ep = r.entry_price !== null ? r.entry_price : r.entry_trigger;
+    var curSh = r.shares || 0;
+    var sh = Math.floor(num(sellShares) || 0);
+    var xp = num(exitPrice);
+    if (!r || sh <= 0 || sh > curSh || xp === null || xp <= 0) return null;
+    var realisedGain = (ep !== null) ? Math.round((xp - ep) * sh * 100) / 100 : 0;
+    var partialRec = normalizeRecord({
+      id: makeId(r.ticker + "-P"),
+      parent_id: r.id,
+      ticker: r.ticker,
+      sector: r.sector,
+      sector_strength: r.sector_strength,
+      status: "CLOSED_PARTIAL",
+      setup_type: r.setup_type,
+      score: r.score,
+      grade_tier: r.grade_tier,
+      entry_price: ep,
+      exit_price: xp,
+      shares: sh,
+      stop_loss: r.stop_loss,
+      adr_pct: r.adr_pct,
+      date_added: r.date_added,
+      exit_date: todayISO(),
+      notes: "Partial scale-out from " + r.ticker + " (" + sh + " of " + curSh + " sh)",
+      is_sample: r.is_sample || false
+    });
+    state.records.push(partialRec);
+    r.partials_taken = (r.partials_taken || 0) + 1;
+    if (sh === curSh) {
+      r.shares = 0;
+      r.status = "CLOSED";
+      r.exit_price = xp;
+      r.exit_date = todayISO();
+    } else {
+      r.shares = curSh - sh;
+      if (moveStopToBE && ep !== null) {
+        r.stop_loss = Math.round(ep * 100) / 100;
+      }
+    }
+    return { partialRecord: partialRec, remainingRecord: r, realisedGain: realisedGain };
+  }
+
+  function applyMoveStopToBE(r) {
+    var ep = r.entry_price !== null ? r.entry_price : r.entry_trigger;
+    if (!r || ep === null) return false;
+    r.stop_loss = Math.round(ep * 100) / 100;
+    return true;
+  }
+
+  function applyPyramidAdd(r, addPrice, addShares, newFlagStop, note) {
+    var preview = calcPyramidPreview(r, addPrice, addShares, newFlagStop);
+    if (!preview) return null;
+    var ap = num(addPrice);
+    var ash = Math.floor(num(addShares) || 0);
+    r.tranches = ensureTranches(r);
+    r.tranches.push({
+      date: todayISO(),
+      price: Math.round(ap * 100) / 100,
+      shares: ash,
+      note: note ? String(note).trim() : "",
+      type: "ADD"
+    });
+    r.entry_price = preview.newAvg;
+    r.shares = preview.totalShares;
+    if (preview.recStop !== null) {
+      r.stop_loss = preview.recStop;
+    }
+    return preview;
+  }
 
   function inferMajoritySectorStrength(list) {
     var counts = { Leading: 0, Neutral: 0, Lagging: 0 };
@@ -1474,7 +1652,7 @@
   function renderOpenTrades(container) {
     var list = state.records.filter(function (r) { return r.status === "OPEN"; });
     if (list.length === 0) {
-      container.innerHTML = "<div class='empty'><h2>No Open Trades</h2><p>Promote a setup from your Watchlist using <strong>Trade Entered</strong> to track live Unrealised P&amp;L and R-multiples.</p></div>";
+      container.innerHTML = "<div class='empty'><h2>No Open Trades</h2><p>Promote a setup from your Watchlist using <strong>Trade Entered</strong> to track live Unrealised P&amp;L, scaling out, pyramiding, and R-multiples.</p></div>";
       return;
     }
     var cards = list.map(function (r) {
@@ -1487,6 +1665,20 @@
       var riskPerSh = (ep !== null && r.stop_loss !== null && ep > r.stop_loss) ? (ep - r.stop_loss) : null;
       var rMult = (riskPerSh && cp !== null) ? (cp - ep) / riskPerSh : null;
       var cls = pnl > 0 ? "pos" : (pnl < 0 ? "neg" : "");
+      var phase = getTradePhase(r);
+      var combRisk = getCombinedRisk(r);
+      var belowTrail = (r.trail_ma !== null && r.trail_ma > 0 && cp !== null && cp < r.trail_ma);
+      var trailLabel = r.trail_mode === "SMA10" ? "10D SMA" : (r.trail_mode === "SMA20" ? "20D SMA" : "SMA");
+      var tranches = ensureTranches(r);
+      var tranchesHtml = "";
+      if (tranches.length > 0) {
+        tranchesHtml = "<div class='tranches-box'>" +
+          "<div style='font-weight:700;color:#cbd5e1;margin-bottom:3px;'>Entry Tranches (" + tranches.length + ")" + (r.partials_taken > 0 ? " &middot; " + r.partials_taken + " partial(s) booked" : "") + "</div>" +
+          tranches.map(function (t) {
+            return "<div class='tranche-item'><span>" + esc(t.type) + " &middot; " + esc(t.date) + (t.note ? " (" + esc(t.note) + ")" : "") + "</span><span class='mono'>" + fmtPrice(t.price) + " &times; " + t.shares + "</span></div>";
+          }).join("") +
+        "</div>";
+      }
 
       return "<article class='card'>" +
         "<div class='card-head'>" +
@@ -1498,11 +1690,27 @@
           "<div class='rating-box'><div class='mono " + cls + "' style='font-size:16px;font-weight:800;'>" + fmtMoney(pnl, true) + "</div>" +
           "<div class='mono " + cls + "' style='font-size:11px;'>" + fmtPct(pnlPct, true) + (rMult !== null ? " &middot; " + (rMult >= 0 ? "+" : "") + rMult.toFixed(2) + "R" : "") + "</div></div>" +
         "</div>" +
+        "<div class='phase-row'>" +
+          "<span class='badge " + phase.cls + "'>" + esc(phase.label) + "</span>" +
+          "<span class='badge " + combRisk.cls + "'>" + esc(combRisk.label) + "</span>" +
+        "</div>" +
         "<div class='stats-grid'>" +
-          "<div class='stat'><div class='stat-k'>Entry / Shares</div><div class='stat-v mono'>" + fmtPrice(ep) + " &times; " + sh + "</div></div>" +
+          "<div class='stat'><div class='stat-k'>Avg Entry / Shares</div><div class='stat-v mono'>" + fmtPrice(ep) + " &times; " + sh + "</div></div>" +
           "<div class='stat'><div class='stat-k'>Current Price (edit)</div><input class='input mono' style='width:100%;margin-top:2px;padding:4px 6px;' type='number' step='0.01' data-curprice='" + esc(r.id) + "' value='" + esc(cp !== null ? cp : "") + "' /></div>" +
           "<div class='stat'><div class='stat-k'>Current Stop</div><div class='stat-v mono'>" + fmtPrice(r.stop_loss) + "</div></div>" +
           "<div class='stat'><div class='stat-k'>TP1 (2R) / TP2 (4R)</div><div class='stat-v mono' style='font-size:12px;'>" + fmtPrice(a.tp1) + " / " + fmtPrice(a.tp2) + "</div></div>" +
+        "</div>" +
+        "<div class='trail-box'>" +
+          "<div class='trail-row'>" +
+            "<span style='font-size:11px;color:#94a3b8;font-weight:700;'>Trail:</span>" +
+            "<select class='input' style='padding:3px 6px;font-size:11px;' data-trail-mode='" + esc(r.id) + "'>" +
+              "<option value='HARD'" + (r.trail_mode === "HARD" ? " selected" : "") + ">Hard Stop</option>" +
+              "<option value='SMA10'" + (r.trail_mode === "SMA10" ? " selected" : "") + ">10D SMA Close</option>" +
+              "<option value='SMA20'" + (r.trail_mode === "SMA20" ? " selected" : "") + ">20D SMA Close</option>" +
+            "</select>" +
+            "<input class='input mono' style='width:96px;padding:3px 6px;font-size:11px;' type='number' step='0.01' placeholder='Trail MA ($)' data-trail-ma='" + esc(r.id) + "' value='" + esc(r.trail_ma !== null ? r.trail_ma : "") + "' />" +
+          "</div>" +
+          (belowTrail ? "<div class='warn-pill'>Below " + esc(trailLabel) + " &mdash; check daily close exit</div>" : "") +
         "</div>" +
         "<div class='adaptive-box" + (a.rule.warn ? " warn-box" : "") + "'>" +
           "<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;'>" +
@@ -1510,7 +1718,11 @@
             (a.needsTighten ? "<button type='button' class='btn btn-sm btn-primary' data-apply-stop='" + esc(r.id) + "'>Apply</button>" : "<span class='badge badge-green'>Within Cap</span>") +
           "</div>" +
         "</div>" +
-        "<div class='card-actions'>" +
+        tranchesHtml +
+        "<div class='card-actions' style='margin-top:10px;'>" +
+          "<button type='button' class='btn btn-sm btn-amber-soft' data-partial='" + esc(r.id) + "'>Take Partial (1/3)</button>" +
+          "<button type='button' class='btn btn-sm btn-sky-soft' data-move-be='" + esc(r.id) + "'>Move Stop to BE</button>" +
+          "<button type='button' class='btn btn-sm btn-purple-soft' data-pyramid='" + esc(r.id) + "'>Add / Pyramid</button>" +
           "<button type='button' class='btn btn-sm btn-green' data-close='" + esc(r.id) + "'>Close Trade</button>" +
           "<button type='button' class='btn btn-sm btn-red' data-stopout='" + esc(r.id) + "'>Stopped Out</button>" +
           "<button type='button' class='btn btn-sm' data-edit='" + esc(r.id) + "'>Edit</button>" +
@@ -1522,19 +1734,47 @@
     var cpInputs = container.querySelectorAll("[data-curprice]");
     for (var i = 0; i < cpInputs.length; i++) {
       cpInputs[i].onchange = function () {
-        var id = this.getAttribute("data-curprice");
-        var rec = findById(id);
-        if (rec) {
-          rec.current_price = num(this.value);
+        var rec = findById(this.getAttribute("data-curprice"));
+        if (rec) { rec.current_price = num(this.value); saveState(); render(); }
+      };
+    }
+    var tmSelects = container.querySelectorAll("[data-trail-mode]");
+    for (var j = 0; j < tmSelects.length; j++) {
+      tmSelects[j].onchange = function () {
+        var rec = findById(this.getAttribute("data-trail-mode"));
+        if (rec) { rec.trail_mode = this.value; saveState(); render(); }
+      };
+    }
+    var maInputs = container.querySelectorAll("[data-trail-ma]");
+    for (var k = 0; k < maInputs.length; k++) {
+      maInputs[k].onchange = function () {
+        var rec = findById(this.getAttribute("data-trail-ma"));
+        if (rec) { rec.trail_ma = num(this.value); saveState(); render(); }
+      };
+    }
+    var partBtns = container.querySelectorAll("[data-partial]");
+    for (var p = 0; p < partBtns.length; p++) {
+      partBtns[p].onclick = function () { showPartialModal(this.getAttribute("data-partial")); };
+    }
+    var beBtns = container.querySelectorAll("[data-move-be]");
+    for (var b = 0; b < beBtns.length; b++) {
+      beBtns[b].onclick = function () {
+        var rec = findById(this.getAttribute("data-move-be"));
+        if (rec && applyMoveStopToBE(rec)) {
           saveState(); render();
+          toast(rec.ticker + ": stop moved to Breakeven (" + fmtPrice(rec.stop_loss) + ").", "ok");
         }
       };
+    }
+    var pyrBtns = container.querySelectorAll("[data-pyramid]");
+    for (var y = 0; y < pyrBtns.length; y++) {
+      pyrBtns[y].onclick = function () { showPyramidModal(this.getAttribute("data-pyramid")); };
     }
     bindCardActions(container);
   }
 
   function renderStopped(container) {
-    var list = state.records.filter(function (r) { return r.status === "STOPPED_OUT" || r.status === "CLOSED"; });
+    var list = state.records.filter(function (r) { return r.status === "STOPPED_OUT" || r.status === "CLOSED" || r.status === "CLOSED_PARTIAL"; });
     if (list.length === 0) {
       container.innerHTML = "<div class='empty'><h2>No Stopped or Closed Trades</h2><p>Completed trades and realised P&amp;L history will appear here.</p></div>";
       return;
@@ -1547,7 +1787,7 @@
       var cls = pnl > 0 ? "pos" : (pnl < 0 ? "neg" : "");
       return "<tr>" +
         "<td><strong>" + esc(r.ticker) + "</strong>" + (r.is_sample ? " <span class='badge badge-amber'>SAMPLE</span>" : "") + "</td>" +
-        "<td><span class='badge " + (r.status === "STOPPED_OUT" ? "badge-red" : "badge-green") + "'>" + esc(r.status.replace("_", " ")) + "</span></td>" +
+        "<td><span class='badge " + (r.status === "STOPPED_OUT" ? "badge-red" : (r.status === "CLOSED_PARTIAL" ? "badge-amber" : "badge-green")) + "'>" + esc(r.status === "CLOSED_PARTIAL" ? "PARTIAL SCALE-OUT" : r.status.replace("_", " ")) + "</span></td>" +
         "<td class='mono'>" + fmtPrice(ep) + "</td>" +
         "<td class='mono'>" + fmtPrice(xp) + "</td>" +
         "<td class='mono'>" + sh + "</td>" +
@@ -1726,6 +1966,105 @@
     for (var q = 0; q < stps.length; q++) {
       stps[q].onclick = function () { showExitModal(this.getAttribute("data-stopout"), "STOPPED_OUT"); };
     }
+  }
+
+
+  function showPartialModal(id) {
+    var r = findById(id);
+    if (!r) return;
+    var sh = r.shares || 0;
+    var defSell = sh >= 3 ? Math.floor(sh / 3) : sh;
+    var a = calcAdaptive(r);
+    var defExit = (r.current_price !== null) ? r.current_price : (a.tp1 !== null ? a.tp1 : (r.entry_price || ""));
+    openModal(
+      "<h3>Take Partial (1/3): " + esc(r.ticker) + "</h3>" +
+      "<p style='font-size:12px;color:#94a3b8;margin:4px 0 10px;'>Current position: <strong class='mono'>" + sh + " sh @ " + fmtPrice(r.entry_price) + "</strong></p>" +
+      "<div class='form-grid'>" +
+        "<div class='field'><label>Shares to Sell</label><input id='pt-shares' class='input mono' type='number' min='1' max='" + sh + "' value='" + defSell + "' /></div>" +
+        "<div class='field'><label>Exit Price ($)</label><input id='pt-price' class='input mono' type='number' step='0.01' value='" + esc(defExit !== null ? defExit : "") + "' /></div>" +
+      "</div>" +
+      "<label style='display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:#e2e8f0;cursor:pointer;'>" +
+        "<input id='pt-be' type='checkbox' checked /> Move stop on remaining shares to Breakeven (" + fmtPrice(r.entry_price) + ")" +
+      "</label>" +
+      "<div class='modal-foot'>" +
+        "<button type='button' class='btn' data-close-modal>Cancel</button>" +
+        "<button type='button' class='btn btn-amber' id='pt-confirm'>Book Partial Sale</button>" +
+      "</div>"
+    );
+    document.getElementById("pt-confirm").onclick = function () {
+      var sellSh = parseInt(document.getElementById("pt-shares").value, 10);
+      var xp = num(document.getElementById("pt-price").value);
+      var toBE = !!document.getElementById("pt-be").checked;
+      var res = applyPartialScaleOut(r, sellSh, xp, toBE);
+      if (!res) { toast("Enter valid shares (1 to " + sh + ") and exit price.", "warn"); return; }
+      saveState(); closeModal(); render();
+      toast(r.ticker + ": booked " + sellSh + " sh (" + fmtMoney(res.realisedGain, true) + ")" + (toBE ? " & stop moved to BE" : "") + ".", "ok");
+    };
+  }
+
+  function showPyramidModal(id) {
+    var r = findById(id);
+    if (!r) return;
+    var curSh = r.shares || 0;
+    var sugSh = Math.max(1, Math.round(curSh * 0.33));
+    var defPrice = r.current_price !== null ? r.current_price : (r.entry_price || "");
+    var defStop = r.stop_loss !== null ? r.stop_loss : "";
+    openModal(
+      "<h3>Add / Pyramid: " + esc(r.ticker) + "</h3>" +
+      "<p style='font-size:12px;color:#94a3b8;margin:4px 0 10px;'>Current: <strong class='mono'>" + curSh + " sh @ " + fmtPrice(r.entry_price) + "</strong> &middot; Stop: <strong class='mono'>" + fmtPrice(r.stop_loss) + "</strong></p>" +
+      "<div class='form-grid'>" +
+        "<div class='field'><label>Add Price ($)</label><input id='py-price' class='input mono' type='number' step='0.01' value='" + esc(defPrice !== null ? defPrice : "") + "' /></div>" +
+        "<div class='field'><label>Add Shares (~33% sug.)</label><input id='py-shares' class='input mono' type='number' min='1' value='" + sugSh + "' /></div>" +
+        "<div class='field'><label>New Mini-Flag Stop ($)</label><input id='py-stop' class='input mono' type='number' step='0.01' value='" + esc(defStop !== null ? defStop : "") + "' /></div>" +
+        "<div class='field'><label>Note (optional)</label><input id='py-note' class='input' placeholder='10D MA mini-flag' /></div>" +
+      "</div>" +
+      "<div id='py-preview' class='preview-box'></div>" +
+      "<div class='modal-foot'>" +
+        "<button type='button' class='btn' data-close-modal>Cancel</button>" +
+        "<button type='button' class='btn btn-primary' id='py-confirm'>Confirm Add</button>" +
+      "</div>"
+    );
+    function updatePreview() {
+      var prev = calcPyramidPreview(
+        r,
+        document.getElementById("py-price").value,
+        document.getElementById("py-shares").value,
+        document.getElementById("py-stop").value
+      );
+      var box = document.getElementById("py-preview");
+      if (!box) return;
+      if (!prev) { box.innerHTML = "<span style='color:#94a3b8;'>Enter valid add price and shares to preview.</span>"; return; }
+      var warns = "";
+      if (prev.largeAddWarn) {
+        warns += "<div class='warn-pill'>Add exceeds 50% of current position size</div> ";
+      }
+      if (prev.turnsNetLoser) {
+        warns += "<div class='warn-pill' style='background:rgba(239,68,68,0.16);color:#f87171;border-color:rgba(239,68,68,0.45);'>Warning: this add turns a breakeven/winning trade back into a net loser!</div>";
+      }
+      box.innerHTML =
+        "<div><strong>New Weighted Avg Entry:</strong> <span class='mono'>" + fmtPrice(prev.newAvg) + "</span></div>" +
+        "<div><strong>Total Shares:</strong> <span class='mono'>" + prev.totalShares + "</span></div>" +
+        "<div><strong>Recommended Combined Stop:</strong> <span class='mono'>" + fmtPrice(prev.recStop) + "</span>" +
+        (prev.netRisk !== null ? " (<span class='mono'>" + (prev.netRisk >= 0 ? "Locked " + fmtMoney(prev.netRisk, true) : "Net Risk " + fmtMoney(prev.netRisk, true)) + "</span>)" : "") +
+        "</div>" + warns;
+    }
+    document.getElementById("py-price").oninput = updatePreview;
+    document.getElementById("py-shares").oninput = updatePreview;
+    document.getElementById("py-stop").oninput = updatePreview;
+    updatePreview();
+
+    document.getElementById("py-confirm").onclick = function () {
+      var res = applyPyramidAdd(
+        r,
+        document.getElementById("py-price").value,
+        document.getElementById("py-shares").value,
+        document.getElementById("py-stop").value,
+        document.getElementById("py-note").value
+      );
+      if (!res) { toast("Enter valid add price and shares.", "warn"); return; }
+      saveState(); closeModal(); render();
+      toast(r.ticker + ": added tranche. New avg " + fmtPrice(res.newAvg) + " x " + res.totalShares + " sh.", "ok");
+    };
   }
 
   function openModal(html) {
