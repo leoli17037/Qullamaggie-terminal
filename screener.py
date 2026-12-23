@@ -1,12 +1,32 @@
-"""Free LONG-ONLY Qullamaggie Market-Wide Screener (screener.py) — Massive API Free Basic Tier.
+"""Free LONG-ONLY Qullamaggie Market-Wide Screener (screener.py v2) — Massive API Free Basic Tier.
 
-Tuned specifically for Massive API Free Basic plan (EOD data only, 5 calls/min, 2Y history):
+Tuned for Massive API Free Basic plan (EOD data only, 5 calls/min, 2Y history):
   - Uses ONLY grouped_daily (/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=true)
     for price history: 1 API call returns ALL US common stocks + SPY + QQQ for that day!
   - Walks back ~68 trading days (~14 min at 12.5s/call) — zero per-ticker bar requests needed.
   - Only calls /v3/reference/tickers/{ticker} for the final shortlisted setups (max 15).
   - Handles HTTP 429 with explicit retry + backoff and fails loudly if retries exhaust.
-  - ZERO hardcoded ticker lists, ZERO fallbacks, ZERO fake scores/labels, ZERO TradingView.
+  - ZERO hardcoded ticker lists, ZERO fallbacks, ZERO fake/proxy catalyst scores, ZERO TradingView.
+
+v2 Scoring Calibration (100% Real Technical OHLCV — NO Proxy Catalyst Bucket):
+  - momentum (0-30):      Real 1M/3M gains, RS vs SPY, and ADR(20) speed.
+  - base (0-35):          Strict distance-from-high penalty (>5% sharp, >10% heavy),
+                          10D/20D range contraction, and 10D SMA extension in ADR multiples.
+  - volume (0-20):        Strict 3D/20D volume dry-up (<0.70 high, >1.40 penalized heavily).
+  - risk_geometry (0-15): ORH/LOD stop sweet spot (0.40x-0.85x ADR20); penalizes ultra-tight
+                          noisy stops (<0.30x ADR) and wide stops hitting the 1.0x ADR cap.
+  - catalyst: null        (Massive grouped_daily does NOT provide earnings/SEC/news data.)
+
+v2 Grade Tiers:
+  - >= 80:  A+ (Strong)
+  - 68-79:  B-Tier (Watchlist)
+  - < 68:   C-Tier (Monitor)
+
+v2 Setup Classification (Strict — No Over-Labeling High Tight Flag):
+  - High Tight Flag:   (pct1m >= 75% OR pct3m >= 90%) AND dist_high_pct <= 10% AND contraction_ratio <= 0.65
+  - Episodic Pivot:    gap_pct >= 10% on >= 2.0x 20D avg vol, dist_high_pct <= 12%, prior_3m_pre_gap <= 40%
+  - VCP:               contraction_ratio <= 0.75 AND dist_high_pct <= 10%
+  - Momentum Breakout: otherwise (aligned above rising 10D/20D/50D SMAs)
 
 Required Environment Variable:
   MASSIVE_API_KEY          - Massive API key (fails loudly with exit code 1 if missing).
@@ -14,10 +34,10 @@ Required Environment Variable:
 Optional Environment Variables:
   MASSIVE_SLEEP_SECONDS    - Delay between API calls (default: "12.5" for 5 calls/min).
                              On paid Starter tier ($29/mo+), set to "0.2".
-  TRADING_DAYS_LOOKBACK    - Number of completed trading days to pull (default: "68"; covers 3M/50SMA/20ADR/14ATR).
+  TRADING_DAYS_LOOKBACK    - Number of completed trading days to pull (default: "68").
   MIN_PRICE                - Minimum share price filter (default: "5.0").
   MIN_DOLLAR_VOL           - Minimum 20D avg daily dollar volume (default: "20000000" = $20M).
-  MIN_ADR20                - Hard ADR(20)% floor (default: "4.0" — drops slow movers like COST/V/REGN).
+  MIN_ADR20                - Hard ADR(20)% floor (default: "4.0").
   MAX_RESULTS              - Max final setups written to screener_results.json (default: "15").
   OUTPUT_PATH              - Output JSON path (default: "screener_results.json").
 """
@@ -88,7 +108,7 @@ class MassiveClient:
         q = dict(params or {})
         q["apiKey"] = self.api_key
         url = f"{BASE_URL}{path}?{urllib.parse.urlencode(q)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "QullamaggieScreener/3.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "QullamaggieScreener/4.0"})
 
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
@@ -105,7 +125,10 @@ class MassiveClient:
                 body = exc.read().decode("utf-8", errors="ignore")[:300]
                 if exc.code == 429 and attempt < self.max_retries:
                     backoff = max(self.sleep_sec, 15.0) * (attempt + 1)
-                    print(f"[429] Rate limited on {path} (attempt {attempt+1}/{self.max_retries}); backing off {backoff:.1f}s...", file=sys.stderr)
+                    print(
+                        f"[429] Rate limited on {path} (attempt {attempt+1}/{self.max_retries}); backing off {backoff:.1f}s...",
+                        file=sys.stderr,
+                    )
                     time.sleep(backoff)
                     last_err = RuntimeError(f"Massive API HTTP 429 on {path}: {body}")
                     continue
@@ -140,7 +163,6 @@ class MassiveClient:
 # Symbol & Pure Math Helpers
 # ---------------------------------------------------------------------------
 def is_common_stock_symbol(ticker: str) -> bool:
-    """Exclude warrants, units, rights, preferreds, and odd dotted tickers."""
     return bool(ticker) and len(ticker) <= 5 and ticker.isalpha() and ticker.isupper()
 
 
@@ -177,13 +199,208 @@ def pct_change(current: float, prior: float) -> Optional[float]:
     return (current / prior - 1.0) * 100.0
 
 
+def compute_ext_10sma_adr(entry_trigger: float, sma10: float, close: float, adr20: float) -> float:
+    """Extension of entry trigger above 10D SMA measured in daily ADR(20) multiples."""
+    adr_dollars = close * (adr20 / 100.0)
+    if adr_dollars <= 0:
+        return 0.0
+    return round((entry_trigger - sma10) / adr_dollars, 2)
+
+
+# ---------------------------------------------------------------------------
+# Strict v2 Classification & Rebalanced 100-Point Technical Scoring
+# ---------------------------------------------------------------------------
+def classify_setup_v2(
+    pct1m: Optional[float],
+    pct3m: Optional[float],
+    dist_high_pct: float,
+    contraction_ratio: float,
+    gap_pct: float,
+    gap_vol_mult: float,
+    prior_3m_pre_gap: float,
+) -> str:
+    """Strict Qullamaggie setup labeling — stops over-labeling High Tight Flag."""
+    m1 = pct1m if pct1m is not None else 0.0
+    m3 = pct3m if pct3m is not None else 0.0
+
+    # Genuine Episodic Pivot: >=10% gap up on >=2x volume holding tight near highs, not pre-extended
+    if gap_pct >= 10.0 and gap_vol_mult >= 2.0 and dist_high_pct <= 12.0 and prior_3m_pre_gap <= 40.0:
+        return "Episodic Pivot"
+
+    # True High Tight Flag: massive pole (~75%+ 1M or ~90%+ 3M) + tight flag near highs
+    if (m1 >= 75.0 or m3 >= 90.0) and dist_high_pct <= 10.0 and contraction_ratio <= 0.65:
+        return "High Tight Flag"
+
+    # Orderly contracting base near highs
+    if contraction_ratio <= 0.75 and dist_high_pct <= 10.0:
+        return "VCP"
+
+    return "Momentum Breakout"
+
+
+def score_technical_v2(
+    pct1m: Optional[float],
+    pct3m: Optional[float],
+    rs_vs_spy: Optional[float],
+    adr20: float,
+    dist_high_pct: float,
+    contraction_ratio: float,
+    ext_10sma_adr: float,
+    ma_stacked: bool,
+    ma_rising: bool,
+    vol_dryup_ratio: float,
+    stop_adr_ratio: float,
+    stop_basis: str,
+    setup_type: str,
+    gap_vol_mult: float = 0.0,
+) -> Tuple[int, str, Dict[str, Any]]:
+    """Pure 100-point technical score with ZERO proxy catalyst points:
+      momentum (0-30) + base (0-35) + volume (0-20) + risk_geometry (0-15) = 100."""
+    # 1. Momentum (0-30) — rewards true leaders without maxing every stock out
+    mom_pts = 0.0
+    if pct1m is not None:
+        if pct1m >= 45:
+            mom_pts += 10.0
+        elif pct1m >= 30:
+            mom_pts += 7.5
+        elif pct1m >= 20:
+            mom_pts += 5.0
+        elif pct1m >= 15:
+            mom_pts += 2.5
+    if pct3m is not None:
+        if pct3m >= 90:
+            mom_pts += 10.0
+        elif pct3m >= 60:
+            mom_pts += 7.5
+        elif pct3m >= 40:
+            mom_pts += 5.0
+        elif pct3m >= 30:
+            mom_pts += 2.5
+    if rs_vs_spy is not None:
+        if rs_vs_spy >= 35:
+            mom_pts += 5.0
+        elif rs_vs_spy >= 20:
+            mom_pts += 3.5
+        elif rs_vs_spy >= 10:
+            mom_pts += 2.0
+        elif rs_vs_spy > 0:
+            mom_pts += 1.0
+    # ADR(20) speed (0-5)
+    if adr20 >= 7.0:
+        mom_pts += 5.0
+    elif adr20 >= 5.5:
+        mom_pts += 3.5
+    elif adr20 >= 4.5:
+        mom_pts += 2.0
+    else:
+        mom_pts += 1.0
+    mom_score = int(round(min(30, max(0, mom_pts))))
+
+    # 2. Base Quality (0-35) — strict dist_high penalty + contraction + 10D SMA extension (ADR)
+    base_pts = 0.0
+    # Distance from window high (0-12)
+    if dist_high_pct <= 2.5:
+        base_pts += 12.0
+    elif dist_high_pct <= 5.0:
+        base_pts += 9.5
+    elif dist_high_pct <= 8.0:
+        base_pts += 5.5
+    elif dist_high_pct <= 10.0:
+        base_pts += 3.0
+    elif dist_high_pct <= 14.0:
+        base_pts += 1.0
+    else:
+        base_pts += 0.0
+
+    # 10D / 20D range contraction (0-10)
+    if contraction_ratio <= 0.45:
+        base_pts += 10.0
+    elif contraction_ratio <= 0.55:
+        base_pts += 8.0
+    elif contraction_ratio <= 0.70:
+        base_pts += 5.5
+    elif contraction_ratio <= 0.90:
+        base_pts += 3.0
+    else:
+        base_pts += 0.5
+
+    # Extension above 10D SMA in ADR multiples (0-8)
+    if 0.0 <= ext_10sma_adr <= 0.85:
+        base_pts += 8.0
+    elif -0.35 <= ext_10sma_adr <= 1.25:
+        base_pts += 6.0
+    elif ext_10sma_adr <= 1.65:
+        base_pts += 3.5
+    elif ext_10sma_adr <= 2.25:
+        base_pts += 1.0
+    else:
+        base_pts += 0.0
+
+    # MA alignment (0-5)
+    if ma_stacked:
+        base_pts += 3.0
+    if ma_rising:
+        base_pts += 2.0
+    base_score = int(round(min(35, max(0, base_pts))))
+
+    # 3. Volume Dry-Up (0-20) — strict pre-breakout contraction (penalizes >1.4x heavily)
+    if setup_type == "Episodic Pivot":
+        vol_pts = 18.0 if gap_vol_mult >= 3.5 else (14.0 if gap_vol_mult >= 2.5 else 10.0)
+    elif vol_dryup_ratio < 0.55:
+        vol_pts = 20.0
+    elif vol_dryup_ratio < 0.70:
+        vol_pts = 16.5
+    elif vol_dryup_ratio < 0.85:
+        vol_pts = 12.5
+    elif vol_dryup_ratio <= 1.00:
+        vol_pts = 8.5
+    elif vol_dryup_ratio <= 1.20:
+        vol_pts = 5.0
+    elif vol_dryup_ratio <= 1.40:
+        vol_pts = 2.5
+    else:
+        vol_pts = 0.0
+    vol_score = int(round(min(20, max(0, vol_pts))))
+
+    # 4. Risk Geometry (0-15) — sweet spot 0.40x-0.85x ADR(20) stop
+    if stop_basis == "1.0x ADR cap":
+        # Hit the 1.0x ADR cap because LOD was wider than 1.0x ADR
+        rg_pts = 5.0
+    elif 0.40 <= stop_adr_ratio <= 0.85:
+        rg_pts = 15.0
+    elif 0.30 <= stop_adr_ratio < 0.40 or 0.85 < stop_adr_ratio <= 0.95:
+        rg_pts = 10.5
+    elif stop_adr_ratio < 0.30:
+        # Ultra-tight noisy stop easily wicked out
+        rg_pts = 4.0
+    else:
+        rg_pts = 5.0
+    rg_score = int(round(min(15, max(0, rg_pts))))
+
+    total = mom_score + base_score + vol_score + rg_score
+    if total >= 80:
+        tier = "A+ (Strong)"
+    elif total >= 68:
+        tier = "B-Tier (Watchlist)"
+    else:
+        tier = "C-Tier (Monitor)"
+
+    breakdown = {
+        "total": total,
+        "tier": tier,
+        "momentum": mom_score,
+        "base": base_score,
+        "volume": vol_score,
+        "risk_geometry": rg_score,
+        "catalyst": None,
+    }
+    return total, tier, breakdown
+
+
 # ---------------------------------------------------------------------------
 # Pull ~68 Completed Trading Days via grouped_daily (1 Call Per Day!)
 # ---------------------------------------------------------------------------
 def collect_market_history(client: MassiveClient, target_trading_days: int) -> Tuple[List[str], Dict[str, List[Dict[str, float]]]]:
-    """Walk backward weekday-by-weekday from yesterday until target_trading_days non-empty
-    grouped_daily snapshots are collected. Skips market holidays automatically (0 bars returned).
-    Returns (dates_oldest_first, ticker_bars_map)."""
     today = datetime.date.today()
     day = today - datetime.timedelta(days=1)
     max_calendar_scan = int(target_trading_days * 1.7) + 15
@@ -192,13 +409,12 @@ def collect_market_history(client: MassiveClient, target_trading_days: int) -> T
     for _ in range(max_calendar_scan):
         if len(daily_snapshots) >= target_trading_days:
             break
-        if day.weekday() >= 5:  # skip Sat/Sun
+        if day.weekday() >= 5:
             day -= datetime.timedelta(days=1)
             continue
         d_str = day.strftime("%Y-%m-%d")
         rows = client.fetch_grouped_daily(d_str)
         if not rows:
-            # Market holiday or no EOD data published yet for this date
             day -= datetime.timedelta(days=1)
             continue
         snap: Dict[str, Dict[str, float]] = {}
@@ -225,18 +441,12 @@ def collect_market_history(client: MassiveClient, target_trading_days: int) -> T
             f"FATAL: Only collected {len(daily_snapshots)} trading days from Massive grouped_daily (need >= 55)."
         )
 
-    daily_snapshots.reverse()  # oldest -> newest
+    daily_snapshots.reverse()
     dates = [d for d, _ in daily_snapshots]
-
-    # Build contiguous per-ticker bar arrays from latest snapshot's active tickers
     latest_syms = set(daily_snapshots[-1][1].keys())
     history: Dict[str, List[Dict[str, float]]] = {}
     for sym in latest_syms:
-        bars: List[Dict[str, float]] = []
-        for _, snap in daily_snapshots:
-            b = snap.get(sym)
-            if b is not None:
-                bars.append(b)
+        bars = [snap[sym] for _, snap in daily_snapshots if sym in snap]
         if len(bars) >= 55:
             history[sym] = bars
 
@@ -342,7 +552,7 @@ def evaluate_candidate(
     adr20 = compute_adr20_pct(bars)
     atr14 = compute_atr14(bars)
     if adr20 is None or adr20 < min_adr20:
-        return None  # HARD ADR(20) >= 4.0% floor
+        return None
 
     pct1m = pct_change(close, closes[-22]) if len(closes) >= 22 else None
     pct3m = pct_change(close, closes[-64]) if len(closes) >= 64 else None
@@ -362,8 +572,6 @@ def evaluate_candidate(
     dist_high_pct = (1.0 - close / hi_window) * 100.0 if hi_window > 0 else 100.0
     if dist_high_pct > 18.0:
         return None
-
-    # Rising 50D SMA & price above 50D SMA
     if close < s50 or s50 < s50_prev:
         return None
 
@@ -376,7 +584,6 @@ def evaluate_candidate(
     range_prev20_pct = ((h_prev20 - l_prev20) / l_prev20) * 100.0 if l_prev20 > 0 else range10_pct
     contraction_ratio = round(range10_pct / range_prev20_pct, 2) if range_prev20_pct > 0 else 1.0
 
-    # EP gap-up detection in last 5 trading days (>= 8% gap on >= 2x 20D avg vol)
     gap_pct = 0.0
     gap_vol_mult = 0.0
     prior_3m_pre_gap = pct3m if pct3m is not None else 0.0
@@ -392,22 +599,16 @@ def evaluate_candidate(
             if i >= 64:
                 prior_3m_pre_gap = pct_change(closes[i - 1], closes[i - 64]) or 0.0
 
-    is_ep = gap_pct >= 8.0 and gap_vol_mult >= 2.0 and dist_high_pct <= 12.0 and prior_3m_pre_gap <= 40.0
-    is_htf = (
-        ((pct1m is not None and pct1m >= 30.0) or (pct3m is not None and pct3m >= 60.0))
-        and dist_high_pct <= 15.0
-        and close >= s20 * 0.98
+    setup_type = classify_setup_v2(
+        pct1m=pct1m,
+        pct3m=pct3m,
+        dist_high_pct=dist_high_pct,
+        contraction_ratio=contraction_ratio,
+        gap_pct=gap_pct,
+        gap_vol_mult=gap_vol_mult,
+        prior_3m_pre_gap=prior_3m_pre_gap,
     )
-    if is_ep:
-        setup_type = "Episodic Pivot"
-    elif is_htf:
-        setup_type = "High Tight Flag"
-    elif close >= s20 * 0.985 and s10 >= s10_prev and s20 >= s20_prev:
-        setup_type = "VCP"
-    else:
-        return None
 
-    # ORH / LOD Stop Rule (capped strictly at 1.0x ADR(20))
     prev_high = round(highs[-1], 2)
     prev_low = round(lows[-1], 2)
     entry_trigger = round(max(h10, prev_high) * 1.001, 2)
@@ -423,57 +624,41 @@ def evaluate_candidate(
     stop_width_pct = (risk / entry_trigger) * 100.0
     stop_adr_ratio = round(stop_width_pct / adr20, 2)
 
+    ext_10sma_adr = compute_ext_10sma_adr(entry_trigger, s10, close, adr20)
     spy_1m = spy_info.get("pct1m")
     rs_vs_spy = round(pct1m - spy_1m, 2) if (pct1m is not None and spy_1m is not None) else None
 
-    # Transparent Formula Score (0-100)
-    mom_pts = 0.0
-    if pct1m is not None:
-        mom_pts += 10.0 if pct1m >= 25 else (7.5 if pct1m >= 15 else 3.0)
-    if pct3m is not None:
-        mom_pts += 10.0 if pct3m >= 50 else (7.0 if pct3m >= 30 else 3.0)
-    mom_pts += 6.0 if dist_high_pct <= 5 else (4.0 if dist_high_pct <= 10 else 2.0)
-    if rs_vs_spy is not None:
-        mom_pts += 4.0 if rs_vs_spy >= 10 else (2.5 if rs_vs_spy >= 3 else 1.0)
-    mom_score = int(round(min(30, mom_pts)))
+    ma_stacked = (s10 > s20 > s50)
+    ma_rising = (s10 >= s10_prev and s20 >= s20_prev)
 
-    base_pts = 0.0
-    if close > s10:
-        base_pts += 4.0
-    if close > s20:
-        base_pts += 4.0
-    if s10 > s20 > s50:
-        base_pts += 5.0
-    if s10 >= s10_prev and s20 >= s20_prev:
-        base_pts += 4.0
-    base_pts += 7.0 if contraction_ratio <= 0.60 else (5.0 if contraction_ratio <= 0.85 else (3.0 if contraction_ratio <= 1.05 else 1.0))
-    base_pts += 6.0 if stop_adr_ratio <= 0.85 else (4.5 if stop_adr_ratio <= 1.00 else 1.5)
-    base_score = int(round(min(30, base_pts)))
-
-    vol_pts = 0.0
-    if setup_type == "Episodic Pivot":
-        vol_pts += 12.0 if gap_vol_mult >= 3.0 else 9.0
-    elif vol_dryup_ratio <= 0.65:
-        vol_pts += 12.0
-    elif vol_dryup_ratio <= 0.85:
-        vol_pts += 9.0
-    elif vol_dryup_ratio <= 1.05:
-        vol_pts += 6.0
-    else:
-        vol_pts += 2.0
-    vol_pts += 8.0 if avg_dollar_vol20 >= 100_000_000 else (6.0 if avg_dollar_vol20 >= 50_000_000 else 4.0)
-    vol_score = int(round(min(20, vol_pts)))
-
-    speed_pts = 10.0 if adr20 >= 6.0 else (7.5 if adr20 >= 5.0 else 5.0)
-    speed_pts += 10.0 if regime == "Risk-On" else (6.0 if regime == "Cautious" else 2.0)
-    speed_score = int(round(min(20, speed_pts)))
-
-    total = mom_score + base_score + vol_score + speed_score
-    tier = "A-Tier (Strong)" if total >= 80 else ("B-Tier (Solid)" if total >= 65 else "C-Tier (Watch)")
+    total, tier, breakdown = score_technical_v2(
+        pct1m=pct1m,
+        pct3m=pct3m,
+        rs_vs_spy=rs_vs_spy,
+        adr20=adr20,
+        dist_high_pct=dist_high_pct,
+        contraction_ratio=contraction_ratio,
+        ext_10sma_adr=ext_10sma_adr,
+        ma_stacked=ma_stacked,
+        ma_rising=ma_rising,
+        vol_dryup_ratio=vol_dryup_ratio,
+        stop_adr_ratio=stop_adr_ratio,
+        stop_basis=stop_basis,
+        setup_type=setup_type,
+        gap_vol_mult=gap_vol_mult,
+    )
 
     flags = ["Earnings, SEC Form 4 & S-3/ATM filings not fetched by Massive grouped_daily — verify before entry"]
     if stop_basis == "1.0x ADR cap":
         flags.append(f"LOD ({prev_low:.2f}) exceeds 1.0x ADR(20) — stop capped at 1.0x ADR ({stop_loss:.2f})")
+    elif stop_adr_ratio < 0.30:
+        flags.append(f"Ultra-tight stop ({stop_adr_ratio:.2f}x ADR20) — high whipsaw risk")
+    if ext_10sma_adr > 1.65:
+        flags.append(f"Extended {ext_10sma_adr:.2f}x ADR above 10D SMA")
+    if vol_dryup_ratio > 1.40 and setup_type != "Episodic Pivot":
+        flags.append(f"Elevated 3D/20D volume ({vol_dryup_ratio:.2f}x) — no dry-up")
+    if dist_high_pct > 10.0:
+        flags.append(f"{dist_high_pct:.1f}% below {len(bars)}D high")
     if regime == "Risk-Off":
         flags.append("Market regime is Risk-Off — stay in cash / pilot A+ EP only")
 
@@ -485,11 +670,15 @@ def evaluate_candidate(
     m3_s = f"{pct3m:+.1f}%" if pct3m is not None else "n/a"
     rs_s = f"{rs_vs_spy:+.1f}% vs SPY (1M)" if rs_vs_spy is not None else "n/a"
     if setup_type == "Episodic Pivot":
-        reasoning = f"EP gap +{gap_pct:.1f}% on {gap_vol_mult:.1f}x vol; ADR(20) {adr20:.2f}%; {dist_high_pct:.1f}% off {len(bars)}D high; {rs_s}."
+        reasoning = (
+            f"EP gap +{gap_pct:.1f}% on {gap_vol_mult:.1f}x vol; ADR(20) {adr20:.2f}%; "
+            f"{dist_high_pct:.1f}% off {len(bars)}D high; ext {ext_10sma_adr:+.2f}x ADR vs 10SMA; {rs_s}."
+        )
     else:
         reasoning = (
             f"{m1_s} 1M / {m3_s} 3M ({rs_s}); ADR(20) {adr20:.2f}%; {dist_high_pct:.1f}% off {len(bars)}D high; "
-            f"10D/20D contraction {contraction_ratio:.2f}x; 3D/20D vol {vol_dryup_ratio:.2f}x."
+            f"ext {ext_10sma_adr:+.2f}x ADR vs 10SMA; 10D/20D contraction {contraction_ratio:.2f}x; "
+            f"3D/20D vol {vol_dryup_ratio:.2f}x."
         )
 
     return {
@@ -500,14 +689,7 @@ def evaluate_candidate(
         "setup_type": setup_type,
         "score": total,
         "grade_tier": tier,
-        "score_breakdown": {
-            "total": total,
-            "tier": tier,
-            "momentum": mom_score,
-            "base": base_score,
-            "volume": vol_score,
-            "catalyst": speed_score,
-        },
+        "score_breakdown": breakdown,
         "entry_trigger": entry_trigger,
         "stop_loss": stop_loss,
         "target_1": round(entry_trigger + 2.0 * risk, 2),
@@ -520,6 +702,7 @@ def evaluate_candidate(
         "adr_pct": round(adr20, 2),
         "atr14": round(atr14, 2) if atr14 is not None else None,
         "stop_adr_ratio": stop_adr_ratio,
+        "ext_10sma_adr": ext_10sma_adr,
         "pct1m": round(pct1m, 2) if pct1m is not None else None,
         "pct3m": round(pct3m, 2) if pct3m is not None else None,
         "relStrengthVsSpy": rs_vs_spy,
@@ -582,7 +765,6 @@ def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
     candidates.sort(key=lambda x: x["score"], reverse=True)
     shortlist = candidates[: cfg["max_results"]]
 
-    # Enrich ONLY the final shortlist (max 15) with real ticker details; leave blank if missing
     for item in shortlist:
         details = client.fetch_ticker_details(item["ticker"])
         item["name"] = str(details.get("name") or "").strip()
@@ -590,7 +772,7 @@ def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
     return {
         "meta": {
-            "source": "Massive API grouped_daily (Free Basic EOD)",
+            "source": "Massive API grouped_daily (Free Basic EOD) — v2 Pure Technical Scoring",
             "market_regime": regime,
             "stop_mode": "adaptive",
             "as_of": as_of_date,
@@ -607,8 +789,9 @@ def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 "min_dollar_vol": cfg["min_dollar_vol"],
                 "min_adr20": cfg["min_adr20"],
                 "forced_sector_quotas": False,
+                "catalyst_proxy_points": 0,
             },
-            "disclaimer": "Massive Free Basic provides EOD data only. Verify earnings, SEC Form 4, and S-3/ATM filings manually.",
+            "disclaimer": "Massive Free Basic provides EOD data only. catalyst score is null; verify earnings, SEC Form 4, and S-3/ATM filings manually.",
         },
         "setups": shortlist,
     }
