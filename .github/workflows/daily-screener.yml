@@ -2,17 +2,20 @@ name: Daily Qullamaggie Screener
 
 on:
   schedule:
-    # 6:00 AM PST (UTC-8), Monday–Friday
-    # (Switch 14 to 13 in March for 6:00 AM PDT)
-    - cron: '0 14 * * 1-5'
-  workflow_dispatch: # Lets you trigger a test run manually anytime
+    # Off-peak schedule (avoids :00 GitHub Actions runner throttling)
+    # 13:23 UTC = 5:23 AM PST (standard time) / 6:23 AM PDT (daylight saving time)
+    - cron: '23 13 * * 1-5'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  screen:
+  run-screener:
     runs-on: ubuntu-latest
+    # Free Basic Massive API (5 calls/min): ~68 grouped_daily calls + <=15 ticker details = ~17 min total
+    timeout-minutes: 30
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,20 +25,26 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
-        run: pip install --upgrade yfinance pandas requests
-
-      - name: Run screener
+      - name: Run Massive API Market-Wide Screener
+        env:
+          MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+          MASSIVE_SLEEP_SECONDS: '12.5'
+          TRADING_DAYS_LOOKBACK: '68'
+          MIN_PRICE: '5.0'
+          MIN_DOLLAR_VOL: '20000000'
+          MIN_ADR20: '4.0'
+          MAX_RESULTS: '15'
+          OUTPUT_PATH: 'screener_results.json'
         run: python screener.py
 
-      - name: Commit updated JSON results
+      - name: Commit screener_results.json if changed
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add '*.json' 2>/dev/null || true
-          if ! git diff --cached --quiet; then
-            git commit -m "Update daily screener JSON ($(date -u +%Y-%m-%d))"
+          if [ -n "$(git status --porcelain screener_results.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add screener_results.json
+            git commit -m "chore: update screener_results.json ($(date -u +'%Y-%m-%d'))"
             git push
           else
-            echo "No new or updated JSON files to commit."
+            echo "No changes to screener_results.json."
           fi
