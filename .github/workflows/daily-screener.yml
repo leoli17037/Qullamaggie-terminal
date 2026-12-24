@@ -1,10 +1,6 @@
 name: Daily Qullamaggie Screener
 
 on:
-  schedule:
-    # Off-peak schedule (avoids :00 GitHub Actions runner throttling)
-    # 13:23 UTC = 5:23 AM PST (standard time) / 6:23 AM PDT (daylight saving time)
-    - cron: '23 13 * * 1-5'
   workflow_dispatch:
 
 permissions:
