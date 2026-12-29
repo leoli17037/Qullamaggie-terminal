@@ -1,10 +1,13 @@
-"""Free LONG-ONLY Qullamaggie Market-Wide Screener (screener.py v2) — Massive API Free Basic Tier.
+"""Free LONG-ONLY Qullamaggie Market-Wide Screener (screener_v3.py) — Massive API + SEC EDGAR + yfinance Earnings.
 
 Tuned for Massive API Free Basic plan (EOD data only, 5 calls/min, 2Y history):
   - Uses ONLY grouped_daily (/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=true)
     for price history: 1 API call returns ALL US common stocks + SPY + QQQ for that day!
   - Walks back ~68 trading days (~14 min at 12.5s/call) — zero per-ticker bar requests needed.
-  - Only calls /v3/reference/tickers/{ticker} for the final shortlisted setups (max 15).
+  - Only calls /v3/reference/tickers/{ticker}, SEC EDGAR (data.sec.gov), and yfinance earnings
+    for the final shortlisted setups (max 15).
+  - SEC EDGAR audit checks 90D dilution/shelf filings (S-3, S-3ASR, S-3/A, 424B5, 424B3,
+    F-3, F-3ASR, POS AM) and 30D Form 4 filing counts (never guesses buy vs sell).
   - Handles HTTP 429 with explicit retry + backoff and fails loudly if retries exhaust.
   - ZERO hardcoded ticker lists, ZERO fallbacks, ZERO fake/proxy catalyst scores, ZERO TradingView.
 
@@ -40,6 +43,9 @@ Optional Environment Variables:
   MIN_ADR20                - Hard ADR(20)% floor (default: "4.0").
   MAX_RESULTS              - Max final setups written to screener_results.json (default: "15").
   OUTPUT_PATH              - Output JSON path (default: "screener_results.json").
+  SEC_USER_AGENT           - Required descriptive User-Agent for SEC EDGAR requests
+                             (default: "QullamaggieTerminal/1.0 (leoli17037@gmail.com)").
+                             Customize via GitHub Actions env var or secret.
 """
 
 from __future__ import annotations
@@ -84,6 +90,7 @@ def get_config() -> Dict[str, Any]:
         "min_adr20": float(os.environ.get("MIN_ADR20", "4.0")),
         "max_results": int(os.environ.get("MAX_RESULTS", "15")),
         "output_path": os.environ.get("OUTPUT_PATH", "screener_results.json"),
+        "sec_user_agent": os.environ.get("SEC_USER_AGENT", "QullamaggieTerminal/1.0 (leoli17037@gmail.com)").strip(),
     }
 
 
@@ -648,7 +655,7 @@ def evaluate_candidate(
         gap_vol_mult=gap_vol_mult,
     )
 
-    flags = ["Earnings, SEC Form 4 & S-3/ATM filings not fetched by Massive grouped_daily — verify before entry"]
+    flags: List[str] = []
     if stop_basis == "1.0x ADR cap":
         flags.append(f"LOD ({prev_low:.2f}) exceeds 1.0x ADR(20) — stop capped at 1.0x ADR ({stop_loss:.2f})")
     elif stop_adr_ratio < 0.30:
@@ -721,6 +728,190 @@ def evaluate_candidate(
     }
 
 
+
+# ---------------------------------------------------------------------------
+# SEC EDGAR (data.sec.gov, Free) & yfinance Upcoming Earnings Audit (Final 15)
+# ---------------------------------------------------------------------------
+DILUTION_FORMS = {"S-3", "S-3ASR", "S-3/A", "424B5", "424B3", "F-3", "F-3ASR", "POS AM"}
+SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+SEC_SUBMISSIONS_URL_TMPL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+
+
+def _sec_get_json(url: str, user_agent: str, timeout: int = 30) -> Dict[str, Any]:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": user_agent,
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_sec_cik_map(user_agent: str) -> Dict[str, int]:
+    """Load ticker -> CIK map from SEC company_tickers.json. Returns {} on failure."""
+    data = _sec_get_json(SEC_COMPANY_TICKERS_URL, user_agent)
+    cik_map: Dict[str, int] = {}
+    if isinstance(data, dict):
+        for entry in data.values():
+            if not isinstance(entry, dict):
+                continue
+            t = str(entry.get("ticker") or "").upper().strip()
+            cik = entry.get("cik_str")
+            if t and cik is not None:
+                try:
+                    cik_map[t] = int(cik)
+                except (TypeError, ValueError):
+                    continue
+    return cik_map
+
+
+def parse_edgar_submissions(
+    submissions: Dict[str, Any],
+    today: Optional[datetime.date] = None,
+) -> Dict[str, Any]:
+    """Parse real SEC EDGAR filings.recent for 90D dilution/shelf risk & 30D Form 4 count.
+    Never guesses insider buy vs sell — reports verified filing counts & dates only."""
+    ref_day = today or datetime.date.today()
+    recent = (submissions.get("filings") or {}).get("recent") or {}
+    forms = recent.get("form") or []
+    dates = recent.get("filingDate") or []
+
+    dilution_filings: List[Dict[str, Any]] = []
+    form4_dates: List[str] = []
+
+    for form_raw, date_raw in zip(forms, dates):
+        form = str(form_raw or "").upper().strip()
+        d_str = str(date_raw or "").strip()[:10]
+        if not form or len(d_str) != 10:
+            continue
+        try:
+            fdate = datetime.date.fromisoformat(d_str)
+        except ValueError:
+            continue
+        days_ago = (ref_day - fdate).days
+        if days_ago < 0:
+            continue
+        if form in DILUTION_FORMS and days_ago <= 90:
+            dilution_filings.append({"form": form, "date": d_str, "days_ago": days_ago})
+        if form == "4" and days_ago <= 30:
+            form4_dates.append(d_str)
+
+    form4_dates.sort(reverse=True)
+    form4_count = len(form4_dates)
+    form4_latest = form4_dates[0] if form4_dates else None
+
+    flags: List[str] = []
+    for df in dilution_filings[:5]:
+        flags.append(f"Dilution/shelf filing: {df['form']} on {df['date']} ({df['days_ago']}d ago)")
+    if form4_count > 0 and form4_latest is not None:
+        noun = "filing" if form4_count == 1 else "filings"
+        flags.append(f"Form 4 activity: {form4_count} {noun} in last 30d (latest {form4_latest})")
+
+    return {
+        "edgar_dilution_filings": dilution_filings,
+        "edgar_form4_count_30d": form4_count,
+        "edgar_form4_latest_date": form4_latest,
+        "edgar_risk_flags": flags,
+    }
+
+
+def fetch_edgar_audit(
+    ticker: str,
+    cik_map: Dict[str, int],
+    user_agent: str,
+    sleep_sec: float = 0.2,
+    today: Optional[datetime.date] = None,
+) -> Dict[str, Any]:
+    """Fetch & parse SEC EDGAR submissions for a single shortlisted ticker.
+    Transparently flags lookup failures rather than claiming a ticker is clean."""
+    sym = ticker.upper().strip()
+    cik = cik_map.get(sym)
+    if cik is None:
+        return {
+            "edgar_dilution_filings": None,
+            "edgar_form4_count_30d": None,
+            "edgar_form4_latest_date": None,
+            "edgar_risk_flags": [f"EDGAR lookup unavailable for {sym} (no CIK match) — verify manually"],
+        }
+    if sleep_sec > 0:
+        time.sleep(sleep_sec)
+    try:
+        url = SEC_SUBMISSIONS_URL_TMPL.format(cik=cik)
+        subs = _sec_get_json(url, user_agent)
+        return parse_edgar_submissions(subs, today=today)
+    except Exception as exc:
+        return {
+            "edgar_dilution_filings": None,
+            "edgar_form4_count_30d": None,
+            "edgar_form4_latest_date": None,
+            "edgar_risk_flags": [f"EDGAR lookup unavailable for {sym} ({type(exc).__name__}) — verify manually"],
+        }
+
+
+def evaluate_earnings_flag(
+    next_earnings: Optional[datetime.date],
+    today: Optional[datetime.date] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Return (next_earnings_iso, risk_flag_or_none). Flags earnings within 7 calendar days (~5 trading days)."""
+    ref_day = today or datetime.date.today()
+    if next_earnings is None:
+        return None, "Upcoming earnings date unavailable via yfinance — verify manually"
+    d_str = next_earnings.isoformat()
+    days_away = (next_earnings - ref_day).days
+    if 0 <= days_away <= 7:
+        return d_str, f"EARNINGS SOON: {d_str} ({days_away}d away) — avoid holding through binary gap"
+    return d_str, None
+
+
+def fetch_next_earnings_date(
+    ticker: str,
+    today: Optional[datetime.date] = None,
+) -> Optional[datetime.date]:
+    """Fetch upcoming earnings date from yfinance without inventing dates. Returns None if unavailable."""
+    ref_day = today or datetime.date.today()
+    try:
+        import yfinance as yf  # type: ignore
+    except ImportError:
+        return None
+
+    tkr = yf.Ticker(ticker)
+    candidates: List[datetime.date] = []
+
+    # 1) Try tkr.calendar
+    try:
+        cal = getattr(tkr, "calendar", None)
+        if isinstance(cal, dict):
+            ed = cal.get("Earnings Date")
+            if isinstance(ed, (list, tuple)):
+                for item in ed:
+                    d = item.date() if isinstance(item, datetime.datetime) else (item if isinstance(item, datetime.date) else None)
+                    if d is not None and d >= ref_day:
+                        candidates.append(d)
+            elif isinstance(ed, datetime.datetime):
+                if ed.date() >= ref_day:
+                    candidates.append(ed.date())
+            elif isinstance(ed, datetime.date) and ed >= ref_day:
+                candidates.append(ed)
+    except Exception:
+        pass
+
+    # 2) Fallback to tkr.get_earnings_dates()
+    if not candidates:
+        try:
+            df = tkr.get_earnings_dates(limit=8)
+            if df is not None and not df.empty:
+                for idx in df.index:
+                    d = idx.date() if hasattr(idx, "date") else None
+                    if d is not None and d >= ref_day:
+                        candidates.append(d)
+        except Exception:
+            pass
+
+    return min(candidates) if candidates else None
+
+
 def write_json_atomic(path: str, payload: Dict[str, Any]) -> None:
     target_dir = os.path.dirname(os.path.abspath(path))
     os.makedirs(target_dir, exist_ok=True)
@@ -765,14 +956,38 @@ def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
     candidates.sort(key=lambda x: x["score"], reverse=True)
     shortlist = candidates[: cfg["max_results"]]
 
+    # Load SEC EDGAR ticker -> CIK map once (free, no API key)
+    sec_ua = cfg["sec_user_agent"]
+    try:
+        cik_map = fetch_sec_cik_map(sec_ua)
+    except Exception as exc:
+        print(f"[EDGAR] Could not load company_tickers.json ({exc}); flagging shortlisted tickers.", file=sys.stderr)
+        cik_map = {}
+
+    today_ref = datetime.date.today()
     for item in shortlist:
-        details = client.fetch_ticker_details(item["ticker"])
+        sym = item["ticker"]
+        details = client.fetch_ticker_details(sym)
         item["name"] = str(details.get("name") or "").strip()
         item["sector"] = str(details.get("sic_description") or "").strip()
 
+        # Real SEC EDGAR 90D dilution/shelf & 30D Form 4 filing audit
+        edgar = fetch_edgar_audit(sym, cik_map, sec_ua, sleep_sec=0.2, today=today_ref)
+        item["edgar_dilution_filings"] = edgar["edgar_dilution_filings"]
+        item["edgar_form4_count_30d"] = edgar["edgar_form4_count_30d"]
+        item["edgar_form4_latest_date"] = edgar["edgar_form4_latest_date"]
+        item["risk_flags"].extend(edgar["edgar_risk_flags"])
+
+        # Real yfinance upcoming earnings-date check
+        next_earn_dt = fetch_next_earnings_date(sym, today=today_ref)
+        earn_iso, earn_flag = evaluate_earnings_flag(next_earn_dt, today=today_ref)
+        item["next_earnings_date"] = earn_iso
+        if earn_flag:
+            item["risk_flags"].insert(0, earn_flag) if earn_flag.startswith("EARNINGS SOON:") else item["risk_flags"].append(earn_flag)
+
     return {
         "meta": {
-            "source": "Massive API grouped_daily (Free Basic EOD) — v2 Pure Technical Scoring",
+            "source": "Massive API grouped_daily (Free Basic EOD) — v3 Pure Technical + SEC EDGAR + yfinance Earnings",
             "market_regime": regime,
             "stop_mode": "adaptive",
             "as_of": as_of_date,
@@ -791,7 +1006,7 @@ def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 "forced_sector_quotas": False,
                 "catalyst_proxy_points": 0,
             },
-            "disclaimer": "Massive Free Basic provides EOD data only. catalyst score is null; verify earnings, SEC Form 4, and S-3/ATM filings manually.",
+            "disclaimer": "Technical score uses Massive EOD OHLCV only (catalyst score is null). EDGAR dilution/Form 4 & yfinance earnings are live facts only — never guessed or proxy-scored.",
         },
         "setups": shortlist,
     }
