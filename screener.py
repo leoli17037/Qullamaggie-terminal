@@ -1,4 +1,4 @@
-"""Free LONG-ONLY Qullamaggie Market-Wide Screener (screener_v3.py) — Massive API + SEC EDGAR + yfinance Earnings.
+"""Free LONG-ONLY Qullamaggie Market-Wide Screener (screener_v4.py) — Persistent Watchlist + Auto-Invalidation.
 
 Tuned for Massive API Free Basic plan (EOD data only, 5 calls/min, 2Y history):
   - Uses ONLY grouped_daily (/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=true)
@@ -43,6 +43,8 @@ Optional Environment Variables:
   MIN_ADR20                - Hard ADR(20)% floor (default: "4.0").
   MAX_RESULTS              - Max final setups written to screener_results.json (default: "15").
   OUTPUT_PATH              - Output JSON path (default: "screener_results.json").
+  WATCHLIST_PATH           - Persistent watchlist JSON path (default: "active_watchlist.json").
+  MAX_WATCH_DAYS           - Max trading days before un-triggered WATCHING setup expires (default: "15").
   SEC_USER_AGENT           - Required descriptive User-Agent for SEC EDGAR requests
                              (default: "QullamaggieTerminal/1.0 (leoli17037@gmail.com)").
                              Customize via GitHub Actions env var or secret.
@@ -90,6 +92,8 @@ def get_config() -> Dict[str, Any]:
         "min_adr20": float(os.environ.get("MIN_ADR20", "4.0")),
         "max_results": int(os.environ.get("MAX_RESULTS", "15")),
         "output_path": os.environ.get("OUTPUT_PATH", "screener_results.json"),
+        "watchlist_path": os.environ.get("WATCHLIST_PATH", "active_watchlist.json"),
+        "max_watch_days": int(os.environ.get("MAX_WATCH_DAYS", "15")),
         "sec_user_agent": os.environ.get("SEC_USER_AGENT", "QullamaggieTerminal/1.0 (leoli17037@gmail.com)").strip(),
     }
 
@@ -912,6 +916,215 @@ def fetch_next_earnings_date(
     return min(candidates) if candidates else None
 
 
+
+# ---------------------------------------------------------------------------
+# Persistent Active Watchlist & Qullamaggie Auto-Invalidation (v4)
+# ---------------------------------------------------------------------------
+def load_active_watchlist(path: str) -> Dict[str, Any]:
+    """Load existing active_watchlist.json if present; initialize cleanly if absent (no fake records)."""
+    if not os.path.exists(path):
+        return {"meta": {}, "watching": [], "invalidated": [], "last_updated": None}
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        return {"meta": {}, "watching": [], "invalidated": [], "last_updated": None}
+    return {
+        "meta": dict(data.get("meta") or {}),
+        "watching": list(data.get("watching") or []),
+        "invalidated": list(data.get("invalidated") or []),
+        "last_updated": data.get("last_updated"),
+    }
+
+
+def count_trading_days_since(
+    date_added_str: str,
+    trading_dates: List[str],
+    as_of_date: str,
+) -> int:
+    """Count completed trading days elapsed strictly after `date_added_str` through `as_of_date`."""
+    da = str(date_added_str or "").strip()[:10]
+    ao = str(as_of_date or "").strip()[:10]
+    if not da or not ao or da >= ao:
+        return 0
+    if da in trading_dates and ao in trading_dates:
+        return max(0, trading_dates.index(ao) - trading_dates.index(da))
+    if trading_dates and da > trading_dates[0]:
+        return sum(1 for d in trading_dates if da < d <= ao)
+    # Fallback pure weekday calendar count when date_added predates the loaded 68-day window
+    try:
+        start = datetime.date.fromisoformat(da)
+        end = datetime.date.fromisoformat(ao)
+    except ValueError:
+        return 0
+    count = 0
+    cur = start + datetime.timedelta(days=1)
+    while cur <= end:
+        if cur.weekday() < 5:
+            count += 1
+        cur += datetime.timedelta(days=1)
+    return count
+
+
+def update_active_watchlist(
+    existing_wl: Dict[str, Any],
+    shortlist: List[Dict[str, Any]],
+    history: Dict[str, List[Dict[str, float]]],
+    trading_dates: List[str],
+    as_of_date: str,
+    max_watch_days: int = 15,
+) -> Dict[str, Any]:
+    """Maintain active_watchlist.json with real Massive EOD bar updates & auto-invalidation.
+    NEVER removes, overwrites, or invalidates OPEN / ENTERED trades."""
+    shortlist_by_ticker = {
+        str(item.get("ticker") or "").upper().strip(): dict(item)
+        for item in shortlist
+        if item.get("ticker")
+    }
+    new_watching: List[Dict[str, Any]] = []
+    new_invalidated: List[Dict[str, Any]] = list(existing_wl.get("invalidated") or [])
+    seen_invalidated = {
+        (str(x.get("ticker") or "").upper().strip(), str(x.get("invalidated_on") or ""))
+        for x in new_invalidated
+    }
+    seen_watching: set[str] = set()
+    protected_tickers: set[str] = set()
+    newly_invalidated_count = 0
+    updated_in_place_count = 0
+    carried_forward_count = 0
+
+    for old in existing_wl.get("watching") or []:
+        if not isinstance(old, dict):
+            continue
+        sym = str(old.get("ticker") or "").upper().strip()
+        if not sym:
+            continue
+        status = str(old.get("status") or "WATCHING").upper().strip()
+
+        # Hard rule: NEVER touch OPEN / ENTERED trades
+        if status in ("OPEN", "ENTERED"):
+            new_watching.append(dict(old))
+            protected_tickers.add(sym)
+            seen_watching.add(sym)
+            continue
+
+        orig_date_added = str(old.get("date_added") or as_of_date).strip()[:10]
+        days_watching = count_trading_days_since(orig_date_added, trading_dates, as_of_date)
+        bars = history.get(sym)
+
+        close: Optional[float] = None
+        s10: Optional[float] = None
+        s20: Optional[float] = None
+        s50: Optional[float] = None
+        if bars and len(bars) >= 20:
+            closes = [b["c"] for b in bars]
+            close = round(closes[-1], 2)
+            s10_raw = sma(closes, 10)
+            s20_raw = sma(closes, 20)
+            s50_raw = sma(closes, 50)
+            s10 = round(s10_raw, 2) if s10_raw is not None else None
+            s20 = round(s20_raw, 2) if s20_raw is not None else None
+            s50 = round(s50_raw, 2) if s50_raw is not None else None
+
+        # Check Qullamaggie auto-invalidation rules strictly against real bar data
+        invalidation_reason: Optional[str] = None
+        stop_loss = old.get("stop_loss")
+        if close is not None and stop_loss is not None:
+            try:
+                sl_f = float(stop_loss)
+                if close < sl_f:
+                    invalidation_reason = f"Closed below stop_loss (${close:.2f} < ${sl_f:.2f}) on {as_of_date}"
+            except (TypeError, ValueError):
+                pass
+        if invalidation_reason is None and close is not None and s20 is not None and close < s20:
+            invalidation_reason = f"Closed below 20D SMA (${close:.2f} < ${s20:.2f}) on {as_of_date}"
+        if invalidation_reason is None and days_watching > max_watch_days:
+            invalidation_reason = (
+                f"Stale setup: {days_watching} trading days without breakout (>{max_watch_days} max)"
+            )
+
+        if invalidation_reason is not None:
+            inv_rec = dict(old)
+            inv_rec["status"] = "INVALIDATED"
+            inv_rec["invalidation_reason"] = invalidation_reason
+            inv_rec["invalidated_on"] = as_of_date
+            inv_rec["date_added"] = orig_date_added
+            inv_rec["days_watching"] = days_watching
+            inv_rec["max_watch_days"] = max_watch_days
+            if close is not None:
+                inv_rec["current_price"] = close
+            if s10 is not None:
+                inv_rec["sma10"] = s10
+            if s20 is not None:
+                inv_rec["sma20"] = s20
+            if s50 is not None:
+                inv_rec["sma50"] = s50
+            key = (sym, as_of_date)
+            if key not in seen_invalidated:
+                new_invalidated.append(inv_rec)
+                seen_invalidated.add(key)
+                newly_invalidated_count += 1
+            continue
+
+        # Still valid: if reappears in new top-15 scan, update in place (preserving original date_added!)
+        if sym in shortlist_by_ticker:
+            updated = dict(shortlist_by_ticker[sym])
+            updated["date_added"] = orig_date_added
+            updated["last_seen_in_scan"] = as_of_date
+            updated["days_watching"] = days_watching
+            updated["max_watch_days"] = max_watch_days
+            new_watching.append(updated)
+            seen_watching.add(sym)
+            updated_in_place_count += 1
+        else:
+            # Valid older setup not in today's top 15: carry forward with real refreshed price/SMAs
+            kept = dict(old)
+            kept["date_added"] = orig_date_added
+            kept["days_watching"] = days_watching
+            kept["max_watch_days"] = max_watch_days
+            if close is not None:
+                kept["current_price"] = close
+            if s10 is not None:
+                kept["sma10"] = s10
+            if s20 is not None:
+                kept["sma20"] = s20
+            if s50 is not None:
+                kept["sma50"] = s50
+            new_watching.append(kept)
+            seen_watching.add(sym)
+            carried_forward_count += 1
+
+    # Append brand-new top-15 tickers (deduped)
+    added_new_count = 0
+    for item in shortlist:
+        sym = str(item.get("ticker") or "").upper().strip()
+        if not sym or sym in seen_watching or sym in protected_tickers:
+            continue
+        fresh = dict(item)
+        fresh["days_watching"] = 0
+        fresh["max_watch_days"] = max_watch_days
+        fresh["last_seen_in_scan"] = as_of_date
+        new_watching.append(fresh)
+        seen_watching.add(sym)
+        added_new_count += 1
+
+    return {
+        "meta": {
+            "as_of": as_of_date,
+            "max_watch_days": max_watch_days,
+            "watching_count": len([w for w in new_watching if str(w.get("status", "")).upper() == "WATCHING"]),
+            "protected_open_count": len(protected_tickers),
+            "invalidated_total": len(new_invalidated),
+            "newly_invalidated": newly_invalidated_count,
+            "updated_in_place": updated_in_place_count,
+            "carried_forward": carried_forward_count,
+            "added_new": added_new_count,
+        },
+        "watching": new_watching,
+        "invalidated": new_invalidated,
+        "last_updated": as_of_date,
+    }
+
+
 def write_json_atomic(path: str, payload: Dict[str, Any]) -> None:
     target_dir = os.path.dirname(os.path.abspath(path))
     os.makedirs(target_dir, exist_ok=True)
@@ -926,7 +1139,7 @@ def write_json_atomic(path: str, payload: Dict[str, Any]) -> None:
         raise
 
 
-def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
+def run(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     client = MassiveClient(cfg["api_key"], sleep_sec=cfg["sleep_sec"])
     dates, history = collect_market_history(client, cfg["lookback_days"])
     as_of_date = dates[-1]
@@ -985,9 +1198,19 @@ def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if earn_flag:
             item["risk_flags"].insert(0, earn_flag) if earn_flag.startswith("EARNINGS SOON:") else item["risk_flags"].append(earn_flag)
 
-    return {
+    existing_wl = load_active_watchlist(cfg["watchlist_path"])
+    watchlist_payload = update_active_watchlist(
+        existing_wl=existing_wl,
+        shortlist=shortlist,
+        history=history,
+        trading_dates=dates,
+        as_of_date=as_of_date,
+        max_watch_days=cfg["max_watch_days"],
+    )
+
+    results_payload = {
         "meta": {
-            "source": "Massive API grouped_daily (Free Basic EOD) — v3 Pure Technical + SEC EDGAR + yfinance Earnings",
+            "source": "Massive API grouped_daily (Free Basic EOD) — v4 Persistent Watchlist + SEC EDGAR + yfinance Earnings",
             "market_regime": regime,
             "stop_mode": "adaptive",
             "as_of": as_of_date,
@@ -1010,18 +1233,23 @@ def run(cfg: Dict[str, Any]) -> Dict[str, Any]:
         },
         "setups": shortlist,
     }
+    return results_payload, watchlist_payload
 
 
 def main() -> int:
     try:
         cfg = get_config()
-        payload = run(cfg)
+        payload, watchlist_payload = run(cfg)
         write_json_atomic(cfg["output_path"], payload)
+        write_json_atomic(cfg["watchlist_path"], watchlist_payload)
         m = payload["meta"]
+        wm = watchlist_payload["meta"]
         print(
             f"OK | as_of={m['as_of']} | days={m['trading_days_loaded']} | "
             f"scanned={m['universe_scanned']} | passed={m['candidates_passed']} | "
-            f"wrote={len(payload['setups'])} setups | regime={m['market_regime']} -> {cfg['output_path']}"
+            f"wrote={len(payload['setups'])} setups | regime={m['market_regime']} -> {cfg['output_path']} | "
+            f"watchlist={wm['watching_count']} watching, +{wm['added_new']} new, "
+            f"{wm['updated_in_place']} updated, {wm['newly_invalidated']} invalidated -> {cfg['watchlist_path']}"
         )
         return 0
     except Exception as exc:

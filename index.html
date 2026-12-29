@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
-<title>Qullamaggie Swing Terminal v7</title>
+<title>Qullamaggie Swing Terminal v8</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
@@ -322,6 +322,7 @@
   .btn-sky-soft { background:rgba(56,189,248,0.14); color:#38bdf8; border:1px solid rgba(56,189,248,0.4); }
   .btn-purple-soft { background:rgba(167,139,250,0.14); color:#c4b5fd; border:1px solid rgba(167,139,250,0.4); }
   .preview-box { margin-top:10px; padding:10px; border-radius:8px; background:#0f172a; border:1px solid #334155; font-size:12px; line-height:1.5; }
+.modal:has(#m-trig-close){max-width:740px;width:95vw;}
 </style>
 </head>
 <body>
@@ -336,14 +337,15 @@
         </div>
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h1>Qullamaggie Swing Terminal v7</h1>
+            <h1>Qullamaggie Swing Terminal v8</h1>
             <span id="mode-pill" class="badge hidden"></span>
           </div>
           <p>Long-Only &middot; Adaptive ADR Stops &middot; Massive API / yfinance &middot; Zero-CDN Offline Ready</p>
         </div>
       </div>
       <div class="header-actions">
-        <button id="btn-load-repo" class="btn btn-green" type="button" title="Fetch ./screener_results.json from GitHub Pages repo">Load Latest Repo Scan</button>
+        <button id="btn-load-repo" class="btn btn-green" type="button" title="Fetch ./screener_results.json and ./active_watchlist.json">Load Latest Repo Scan</button>
+        <button id="btn-check-triggers" class="btn" type="button" style="border-color:rgba(245,158,11,0.55);color:#fcd34d;background:rgba(245,158,11,0.12);" title="Fetch ./trigger_status.json and check Entry/Stop/TP1/TP2 hits">Check Triggers Now</button>
 <button id="btn-add-setup" class="btn btn-primary" type="button">+ Add Setup</button>
         <button id="btn-import-json" class="btn" type="button">Import JSON</button>
         <button id="btn-export-json" class="btn" type="button">Export JSON</button>
@@ -653,6 +655,13 @@
     rec.prevHigh = num(rec.prevHigh);
     rec.stopRule = rec.stopRule ? String(rec.stopRule) : "";
     rec.exitPlaybook = rec.exitPlaybook ? String(rec.exitPlaybook) : "";
+    rec.days_watching = num(rec.days_watching);
+    rec.max_watch_days = num(rec.max_watch_days);
+    rec.invalidation_reason = rec.invalidation_reason ? String(rec.invalidation_reason) : "";
+    rec.invalidated_date = rec.invalidated_date || rec.invalidated_on || "";
+    rec.next_earnings_date = rec.next_earnings_date || null;
+    rec.edgar_form4_count_30d = num(rec.edgar_form4_count_30d);
+    rec.edgar_dilution_filings = Array.isArray(rec.edgar_dilution_filings) ? rec.edgar_dilution_filings : null;
     if (Array.isArray(rec.tranches) && rec.tranches.length > 0) {
       rec.tranches = rec.tranches.map(function (t) {
         return {
@@ -1138,6 +1147,11 @@
         watchRec.sector_strength = rec.sector_strength;
         watchRec.setup_type = rec.setup_type;
         watchRec.date_added = rec.date_added;
+        watchRec.days_watching = rec.days_watching;
+        watchRec.max_watch_days = rec.max_watch_days;
+        watchRec.next_earnings_date = rec.next_earnings_date;
+        watchRec.edgar_form4_count_30d = rec.edgar_form4_count_30d;
+        watchRec.edgar_dilution_filings = rec.edgar_dilution_filings;
         touchedWatching.push(watchRec);
         updated++;
       } else {
@@ -1169,6 +1183,40 @@
     return "Updated " + res.updated + " existing, added " + res.added + " new (0 duplicates)";
   }
 
+  function applyActiveWatchlist(wlData) {
+    var invalidatedCount = 0;
+    var merged = { added: 0, updated: 0, total: 0 };
+    if (!wlData || typeof wlData !== "object") {
+      return { merged: merged, invalidated: 0 };
+    }
+    if (Array.isArray(wlData.watching) && wlData.watching.length > 0) {
+      merged = applyImportPayload({ setups: wlData.watching }, false);
+    }
+    if (Array.isArray(wlData.invalidated) && wlData.invalidated.length > 0) {
+      var invMap = {};
+      for (var i = 0; i < wlData.invalidated.length; i++) {
+        var item = wlData.invalidated[i];
+        if (!item || !item.ticker) continue;
+        var sym = String(item.ticker).toUpperCase().trim();
+        invMap[sym] = item;
+      }
+      for (var j = 0; j < state.records.length; j++) {
+        var rec = state.records[j];
+        if (!rec || rec.status !== "WATCHING") continue;
+        var match = invMap[String(rec.ticker || "").toUpperCase().trim()];
+        if (match) {
+          rec.status = "INVALIDATED";
+          rec.invalidation_reason = match.invalidation_reason || "Auto-invalidated by screener";
+          rec.invalidated_date = match.invalidated_on || match.invalidated_date || todayISO();
+          if (num(match.days_watching) !== null) rec.days_watching = num(match.days_watching);
+          if (num(match.current_price) !== null) rec.current_price = num(match.current_price);
+          invalidatedCount++;
+        }
+      }
+    }
+    return { merged: merged, invalidated: invalidatedCount };
+  }
+
   function loadLatestRepoScan(silent) {
     var proto = "";
     try {
@@ -1183,22 +1231,144 @@
       if (!silent) toast("Fetch unavailable here — use Import JSON to paste screener_results.json.", "err");
       return;
     }
-    fetch("./screener_results.json", { cache: "no-store" })
+    var cb = "?t=" + Date.now();
+    fetch("./screener_results.json" + cb, { cache: "no-store" })
       .then(function (res) {
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.json();
       })
       .then(function (data) {
         var summary = applyImportPayload(data, false);
-        if (!silent) state.activeTab = "watchlist";
-        saveState();
-        render();
-        toast(formatImportToast(summary), "ok");
+        return fetch("./active_watchlist.json" + cb, { cache: "no-store" })
+          .then(function (wRes) {
+            if (!wRes.ok) return null;
+            return wRes.json();
+          })
+          .catch(function () { return null; })
+          .then(function (wlData) {
+            var wlSummary = applyActiveWatchlist(wlData);
+            if (!silent) state.activeTab = "watchlist";
+            saveState();
+            render();
+            var msg = formatImportToast(summary);
+            if (wlSummary.invalidated > 0) {
+              msg += " | Auto-invalidated " + wlSummary.invalidated + " -> Failed Setups";
+            }
+            toast(msg, "ok");
+          });
       })
       .catch(function () {
         if (!silent) {
           toast("No ./screener_results.json found (expected in preview/file://). Use Import JSON or host on GitHub Pages.", "err");
         }
+      });
+  }
+
+  function showTriggerModal(data, errMsg) {
+    var actionsUrl = "https://github.com/leoli17037/Qullamaggie-terminal/actions/workflows/price-alerts.yml";
+    var body = "";
+    if (errMsg || !data || typeof data !== "object") {
+      body =
+        "<div style='padding:12px;border:1px solid rgba(245,158,11,0.4);background:rgba(245,158,11,0.08);border-radius:10px;margin-bottom:14px;'>" +
+          "<strong style='color:#fcd34d;'>No live trigger_status.json found yet.</strong>" +
+          "<p style='margin:6px 0 0;color:var(--muted);font-size:12.5px;'>GitHub Pages cannot store secrets or call Yahoo Finance directly from the browser due to CORS. Tap below to run the alert checker on GitHub Actions, then reopen this modal.</p>" +
+        "</div>" +
+        "<div style='display:flex;gap:8px;flex-wrap:wrap;'>" +
+          "<a class='btn btn-primary' href='" + actionsUrl + "' target='_blank' rel='noopener noreferrer'>Run Workflow on GitHub Actions</a>" +
+        "</div>";
+    } else {
+      var checkedAt = data.checked_at ? String(data.checked_at) : "unknown";
+      var windowStart = data.window_start ? String(data.window_start) : "unknown";
+      var staleNote = "";
+      try {
+        var ageHrs = (Date.now() - Date.parse(checkedAt)) / 3600000;
+        if (!isNaN(ageHrs) && ageHrs > 4) {
+          staleNote = "<div style='margin:8px 0 12px;padding:8px 10px;border-radius:8px;border:1px solid rgba(245,158,11,0.4);background:rgba(245,158,11,0.1);color:#fcd34d;font-size:12px;'>Last check is " + ageHrs.toFixed(1) + "h old. Tap Run Workflow on GitHub Actions for a fresh live check.</div>";
+        }
+      } catch (e) {}
+
+      var hits = Array.isArray(data.hits) ? data.hits.slice() : [];
+      var tickersMap = (data.tickers && typeof data.tickers === "object") ? data.tickers : {};
+
+      // Also check user's LOCAL OPEN/ENTERED trades against fetched real per-ticker high/low/price
+      for (var i = 0; i < state.records.length; i++) {
+        var rec = state.records[i];
+        if (!rec || (rec.status !== "OPEN" && rec.status !== "ENTERED")) continue;
+        var sym = String(rec.ticker || "").toUpperCase().trim();
+        var snap = tickersMap[sym];
+        if (!snap) continue;
+        var px = num(snap.price);
+        var hi = num(snap.high);
+        var lo = num(snap.low);
+        var sl = num(rec.stop_loss);
+        var t1 = num(rec.target_1);
+        var t2 = num(rec.target_2);
+        if (sl !== null) {
+          if (px !== null && px <= sl) hits.push({ ticker: sym, status: "LOCAL " + rec.status, type: "STOP_HIT", state: "TRIGGERED_NOW", level: sl, price: px, touched_price: px, touched_at: "" });
+          else if (lo !== null && lo <= sl) hits.push({ ticker: sym, status: "LOCAL " + rec.status, type: "STOP_HIT", state: "HIT_SINCE_LAST_CHECK", level: sl, price: px, touched_price: lo, touched_at: snap.low_at || "" });
+        }
+        if (t1 !== null) {
+          if (px !== null && px >= t1) hits.push({ ticker: sym, status: "LOCAL " + rec.status, type: "TP1_HIT", state: "TRIGGERED_NOW", level: t1, price: px, touched_price: px, touched_at: "" });
+          else if (hi !== null && hi >= t1) hits.push({ ticker: sym, status: "LOCAL " + rec.status, type: "TP1_HIT", state: "HIT_SINCE_LAST_CHECK", level: t1, price: px, touched_price: hi, touched_at: snap.high_at || "" });
+        }
+        if (t2 !== null) {
+          if (px !== null && px >= t2) hits.push({ ticker: sym, status: "LOCAL " + rec.status, type: "TP2_HIT", state: "TRIGGERED_NOW", level: t2, price: px, touched_price: px, touched_at: "" });
+          else if (hi !== null && hi >= t2) hits.push({ ticker: sym, status: "LOCAL " + rec.status, type: "TP2_HIT", state: "HIT_SINCE_LAST_CHECK", level: t2, price: px, touched_price: hi, touched_at: snap.high_at || "" });
+        }
+      }
+
+      var rowsHtml = "";
+      if (hits.length === 0) {
+        rowsHtml = "<div style='padding:14px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px;'>No Entry, Stop, TP1, or TP2 hits detected in this window.</div>";
+      } else {
+        rowsHtml = "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th style='padding:6px 8px;'>Ticker</th><th style='padding:6px 8px;'>Status</th><th style='padding:6px 8px;'>Hit</th><th style='padding:6px 8px;'>State</th><th style='padding:6px 8px;'>Level</th><th style='padding:6px 8px;'>Touched / Now</th></tr></thead><tbody>" +
+          hits.map(function (h) {
+            var isStop = String(h.type || "").indexOf("STOP") !== -1;
+            var badgeCls = isStop ? "badge-red" : "badge-green";
+            var stateLabel = h.state === "TRIGGERED_NOW" ? "NOW" : "SINCE LAST";
+            return "<tr>" +
+              "<td style='padding:6px 8px;'><strong>" + esc(h.ticker) + "</strong></td>" +
+              "<td style='padding:6px 8px;'>" + esc(h.status) + "</td>" +
+              "<td style='padding:6px 8px;'><span class='badge " + badgeCls + "'>" + esc(h.type) + "</span></td>" +
+              "<td style='padding:6px 8px;'>" + esc(stateLabel) + "</td>" +
+              "<td class='mono' style='padding:6px 8px;'>" + fmtPrice(num(h.level)) + "</td>" +
+              "<td class='mono' style='padding:6px 8px;white-space:nowrap;'>" + fmtPrice(num(h.touched_price !== undefined ? h.touched_price : h.price)) + (h.touched_at ? " <span style='color:var(--muted);font-size:10px;'>" + esc(String(h.touched_at).slice(5, 16)) + "</span>" : "") + "</td>" +
+            "</tr>";
+          }).join("") +
+        "</tbody></table></div>";
+      }
+
+      body =
+        "<div style='font-size:12px;color:var(--muted);margin-bottom:8px;'>" +
+          "<strong>Last Checked:</strong> " + esc(checkedAt) + "<br/>" +
+          "<strong>Window:</strong> since " + esc(windowStart) + " &middot; <strong>Source:</strong> " + esc(data.source || "yfinance") + " &middot; <strong>Tickers:</strong> " + esc(String(data.tickers_checked || Object.keys(tickersMap).length)) +
+        "</div>" +
+        staleNote +
+        rowsHtml +
+        "<div style='display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;'>" +
+          "<a class='btn btn-primary' href='" + actionsUrl + "' target='_blank' rel='noopener noreferrer'>Refresh via GitHub Actions</a>" +
+        "</div>";
+    }
+    openModal("<div class='modal-head' style='display:flex;justify-content:space-between;align-items:center;gap:12px;'><h3 style='margin:0;'>Trigger Check Status</h3><button type='button' class='btn btn-sm' data-close-modal>&times;</button></div><div class='modal-body' style='max-width:92vw;'>" + body + "</div><div class='modal-foot' style='display:flex;justify-content:flex-end;margin-top:12px;'><button type='button' class='btn' id='m-trig-close' data-close-modal>Close</button></div>");
+    var cBtn = document.getElementById("m-trig-close");
+    if (cBtn) cBtn.onclick = closeModal;
+  }
+
+  function checkTriggersNow() {
+    if (typeof fetch !== "function") {
+      showTriggerModal(null, "Fetch unavailable");
+      return;
+    }
+    fetch("./trigger_status.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        showTriggerModal(data, null);
+      })
+      .catch(function (err) {
+        showTriggerModal(null, String(err && err.message ? err.message : err));
       });
   }
 
@@ -1470,6 +1640,7 @@
           "<div style='display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;align-items:center;'>" +
             "<span class='badge badge-sky'>" + esc(r.setup_type) + "</span>" +
             "<span class='badge " + secBadgeCls + "'>" + esc(a.rule.sec) + "</span>" +
+            (r.days_watching !== null ? "<span class='badge " + (r.days_watching >= ((r.max_watch_days || 15) - 3) ? "badge-amber" : "badge-sky") + "'>" + esc(String(r.days_watching) + "/" + String(r.max_watch_days || 15) + "d") + "</span>" : "") +
             secSelect +
           "</div>" +
           "<div style='font-size:11px;color:var(--muted);margin-top:4px;'>" + esc(r.sector) + "</div></div>" +
@@ -2194,6 +2365,8 @@
 
       var bRepo = document.getElementById("btn-load-repo");
       if (bRepo) bRepo.onclick = function () { loadLatestRepoScan(false); };
+      var bTrig = document.getElementById("btn-check-triggers");
+      if (bTrig) bTrig.onclick = checkTriggersNow;
 var bAdd = document.getElementById("btn-add-setup");
       if (bAdd) bAdd.onclick = showAddModal;
       var bImp = document.getElementById("btn-import-json");
@@ -2216,6 +2389,8 @@ var bAdd = document.getElementById("btn-add-setup");
       // Expose tiny hooks for hardcoded pre-JS buttons
       window.__openAdd = showAddModal;
 window.__openTab = function (t) { state.activeTab = t; render(); };
+      window.__applyActiveWatchlist = applyActiveWatchlist;
+      window.__showTriggerModal = showTriggerModal;
 
       // Silently auto-load latest repo scan when hosted over http:// or https://
       loadLatestRepoScan(true);
