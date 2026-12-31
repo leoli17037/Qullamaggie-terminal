@@ -1,26 +1,56 @@
-name: Qullamaggie Price Alerts
+name: Price Alerts
 
 on:
   workflow_dispatch:
+    inputs:
+      force_run:
+        description: 'Bypass US market-hours gate (1 = yes)'
+        required: false
+        default: '1'
+      send_discord:
+        description: 'Also send Discord pings on manual run (1 = yes, 0 = mute)'
+        required: false
+        default: '0'
 
 permissions:
   contents: write
 
 jobs:
-  check:
+  check-alerts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install yfinance pandas
-      - run: python check_alerts.py
+
+      - name: Install dependencies
+        run: pip install yfinance
+
+      - name: Run Intraday Trigger & Alert Check
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-      - name: Save alert state
+          MIN_BREAKOUT_VOL_PACE: '1.5'
+          INPUT_PATH: 'screener_results.json'
+          WATCHLIST_PATH: 'active_watchlist.json'
+          ALERTS_SENT_PATH: 'alerts_sent.json'
+          TRIGGER_STATUS_PATH: 'trigger_status.json'
+          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.force_run || '0' }}
+          SEND_DISCORD: ${{ github.event_name == 'workflow_dispatch' && inputs.send_discord || '1' }}
+        run: python check_alerts.py
+
+      - name: Commit alerts_sent.json & trigger_status.json if changed
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add alerts_sent.json 2>/dev/null || true
-          git diff --cached --quiet || (git commit -m "Update alert state" && git push)
+          if [ -n "$(git status --porcelain alerts_sent.json trigger_status.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add alerts_sent.json trigger_status.json
+            git commit -m "chore: update trigger_status.json & alerts_sent.json ($(date -u +'%Y-%m-%d %H:%M'))"
+            git pull --rebase --autostash origin main
+            git push
+          else
+            echo "No changes to alerts_sent.json or trigger_status.json."
+          fi
