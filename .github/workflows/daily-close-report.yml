@@ -1,0 +1,58 @@
+name: Daily Market-Close Report
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: 'Bypass weekend/NYSE holiday skip (1 = yes, 0 = no)'
+        required: false
+        default: '0'
+      send_discord:
+        description: 'Send Discord summary (1 = yes, 0 = mute)'
+        required: false
+        default: '1'
+
+permissions:
+  contents: write
+
+jobs:
+  daily-close-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install yfinance
+
+      - name: Run Daily Market-Close Report
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SEC_USER_AGENT: 'QullamaggieTerminal/1.0 (leoli17037@gmail.com)'
+          WATCHLIST_PATH: 'active_watchlist.json'
+          INPUT_PATH: 'screener_results.json'
+          TRIGGER_STATUS_PATH: 'trigger_status.json'
+          OUTPUT_PATH: 'daily_close_report.json'
+          FORCE_RUN: ${{ inputs.force_run != '' && inputs.force_run || '0' }}
+          SEND_DISCORD: ${{ inputs.send_discord != '' && inputs.send_discord || '1' }}
+        run: python daily_close_report.py
+
+      - name: Commit daily_close_report.json if changed
+        run: |
+          if [ -n "$(git status --porcelain daily_close_report.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add daily_close_report.json
+            git commit -m "chore: update daily_close_report.json ($(date -u +'%Y-%m-%d'))"
+            git pull --rebase --autostash origin main
+            git push
+          else
+            echo "No changes to daily_close_report.json."
+          fi
