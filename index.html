@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
-<title>Qullamaggie Swing Terminal v8</title>
+<title>Qullamaggie Swing Terminal v10</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
@@ -323,6 +323,8 @@
   .btn-purple-soft { background:rgba(167,139,250,0.14); color:#c4b5fd; border:1px solid rgba(167,139,250,0.4); }
   .preview-box { margin-top:10px; padding:10px; border-radius:8px; background:#0f172a; border:1px solid #334155; font-size:12px; line-height:1.5; }
 .modal:has(#m-trig-close){max-width:740px;width:95vw;}
+.chart-link{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;color:#38bdf8;text-decoration:none;border:1px solid rgba(56,189,248,0.35);background:rgba(56,189,248,0.1);padding:1px 6px;border-radius:6px;vertical-align:middle;}
+.chart-link:hover{background:rgba(56,189,248,0.22);}
 </style>
 </head>
 <body>
@@ -337,7 +339,7 @@
         </div>
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h1>Qullamaggie Swing Terminal v8</h1>
+            <h1>Qullamaggie Swing Terminal v10</h1>
             <span id="mode-pill" class="badge hidden"></span>
           </div>
           <p>Long-Only &middot; Adaptive ADR Stops &middot; Massive API / yfinance &middot; Zero-CDN Offline Ready</p>
@@ -424,6 +426,7 @@
         <button type="button" class="tab-btn" data-tab="open">Trades Entered <span id="badge-open" class="tab-count mono">0</span></button>
         <button type="button" class="tab-btn" data-tab="stopped">Stopped / Closed <span id="badge-stopped" class="tab-count mono">0</span></button>
         <button type="button" class="tab-btn" data-tab="failed">Failed Setups <span id="badge-failed" class="tab-count mono">0</span></button>
+        <button type="button" class="tab-btn" data-tab="eod">Reports</button>
         <button type="button" class="tab-btn tab-spacer" data-tab="screener">Free Morning Screener</button>
       </nav>
 
@@ -662,6 +665,9 @@
     rec.next_earnings_date = rec.next_earnings_date || null;
     rec.edgar_form4_count_30d = num(rec.edgar_form4_count_30d);
     rec.edgar_dilution_filings = Array.isArray(rec.edgar_dilution_filings) ? rec.edgar_dilution_filings : null;
+    rec.price_updated_at = rec.price_updated_at ? String(rec.price_updated_at) : "";
+    rec.intraday_high = num(rec.intraday_high);
+    rec.intraday_low = num(rec.intraday_low);
     if (Array.isArray(rec.tranches) && rec.tranches.length > 0) {
       rec.tranches = rec.tranches.map(function (t) {
         return {
@@ -1183,6 +1189,51 @@
     return "Updated " + res.updated + " existing, added " + res.added + " new (0 duplicates)";
   }
 
+  function yahooChartLink(ticker) {
+    var sym = String(ticker || "").toUpperCase().trim();
+    if (!sym) return "";
+    var url = "https://finance.yahoo.com/chart/" + encodeURIComponent(sym);
+    return "<a class='chart-link' href='" + url + "' target='_blank' rel='noopener noreferrer' title='Open " + esc(sym) + " chart on Yahoo Finance'>Chart &#8599;</a>";
+  }
+
+  function fmtSyncTime(isoStr) {
+    if (!isoStr) return "";
+    try {
+      var d = new Date(isoStr);
+      if (isNaN(d.getTime())) return "";
+      return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function syncPricesFromTriggerStatus(triggerData) {
+    if (!triggerData || typeof triggerData !== "object" || !triggerData.tickers || typeof triggerData.tickers !== "object") {
+      return 0;
+    }
+    var synced = 0;
+    var checkedAt = triggerData.checked_at ? String(triggerData.checked_at) : "";
+    for (var i = 0; i < state.records.length; i++) {
+      var rec = state.records[i];
+      if (!rec) continue;
+      if (rec.status !== "WATCHING" && rec.status !== "OPEN" && rec.status !== "ENTERED") continue;
+      var sym = String(rec.ticker || "").toUpperCase().trim();
+      var snap = triggerData.tickers[sym];
+      if (!snap || typeof snap !== "object") continue;
+      var px = num(snap.price);
+      if (px !== null && px > 0) {
+        rec.current_price = px;
+        if (checkedAt) rec.price_updated_at = checkedAt;
+        var hi = num(snap.high);
+        var lo = num(snap.low);
+        if (hi !== null && hi > 0) rec.intraday_high = hi;
+        if (lo !== null && lo > 0) rec.intraday_low = lo;
+        synced++;
+      }
+    }
+    return synced;
+  }
+
   function applyActiveWatchlist(wlData) {
     var invalidatedCount = 0;
     var merged = { added: 0, updated: 0, total: 0 };
@@ -1247,14 +1298,26 @@
           .catch(function () { return null; })
           .then(function (wlData) {
             var wlSummary = applyActiveWatchlist(wlData);
-            if (!silent) state.activeTab = "watchlist";
-            saveState();
-            render();
-            var msg = formatImportToast(summary);
-            if (wlSummary.invalidated > 0) {
-              msg += " | Auto-invalidated " + wlSummary.invalidated + " -> Failed Setups";
-            }
-            toast(msg, "ok");
+            return fetch("./trigger_status.json" + cb, { cache: "no-store" })
+              .then(function (tRes) {
+                if (!tRes.ok) return null;
+                return tRes.json();
+              })
+              .catch(function () { return null; })
+              .then(function (tData) {
+                var synced = syncPricesFromTriggerStatus(tData);
+                if (!silent) state.activeTab = "watchlist";
+                saveState();
+                render();
+                var msg = formatImportToast(summary);
+                if (wlSummary.invalidated > 0) {
+                  msg += " | Auto-invalidated " + wlSummary.invalidated + " -> Failed Setups";
+                }
+                if (synced > 0) {
+                  msg += " | Synced " + synced + " live prices";
+                }
+                toast(msg, "ok");
+              });
           });
       })
       .catch(function () {
@@ -1264,7 +1327,7 @@
       });
   }
 
-  function showTriggerModal(data, errMsg) {
+  function showTriggerModal(data, errMsg, syncedCount) {
     var actionsUrl = "https://github.com/leoli17037/Qullamaggie-terminal/actions/workflows/price-alerts.yml";
     var body = "";
     if (errMsg || !data || typeof data !== "object") {
@@ -1338,11 +1401,15 @@
         "</tbody></table></div>";
       }
 
+      var syncBanner = (syncedCount && syncedCount > 0)
+        ? "<div style='margin:6px 0 10px;padding:7px 10px;border-radius:8px;border:1px solid rgba(34,197,94,0.4);background:rgba(34,197,94,0.1);color:#86efac;font-size:12px;'>Synced live prices for <strong>" + esc(String(syncedCount)) + "</strong> ticker" + (syncedCount === 1 ? "" : "s") + " from " + esc(data.source || "yfinance") + ".</div>"
+        : "";
       body =
         "<div style='font-size:12px;color:var(--muted);margin-bottom:8px;'>" +
           "<strong>Last Checked:</strong> " + esc(checkedAt) + "<br/>" +
           "<strong>Window:</strong> since " + esc(windowStart) + " &middot; <strong>Source:</strong> " + esc(data.source || "yfinance") + " &middot; <strong>Tickers:</strong> " + esc(String(data.tickers_checked || Object.keys(tickersMap).length)) +
         "</div>" +
+        syncBanner +
         staleNote +
         rowsHtml +
         "<div style='display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;'>" +
@@ -1365,7 +1432,12 @@
         return res.json();
       })
       .then(function (data) {
-        showTriggerModal(data, null);
+        var synced = syncPricesFromTriggerStatus(data);
+        if (synced > 0) {
+          saveState();
+          render();
+        }
+        showTriggerModal(data, null, synced);
       })
       .catch(function (err) {
         showTriggerModal(null, String(err && err.message ? err.message : err));
@@ -1449,6 +1521,7 @@
     else if (state.activeTab === "open") renderOpenTrades(content);
     else if (state.activeTab === "stopped") renderStopped(content);
     else if (state.activeTab === "failed") renderFailed(content);
+    else if (state.activeTab === "eod") renderEodReport(content);
     else if (state.activeTab === "screener") renderScreener(content);
   }
 
@@ -1636,7 +1709,7 @@
 
       return "<article class='card'>" +
         "<div class='card-head'>" +
-          "<div><div class='ticker'>" + esc(r.ticker) + sampleTag + "</div>" +
+          "<div><div class='ticker'>" + esc(r.ticker) + yahooChartLink(r.ticker) + sampleTag + "</div>" +
           "<div style='display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;align-items:center;'>" +
             "<span class='badge badge-sky'>" + esc(r.setup_type) + "</span>" +
             "<span class='badge " + secBadgeCls + "'>" + esc(a.rule.sec) + "</span>" +
@@ -1648,7 +1721,7 @@
           "<div style='font-size:10px;color:var(--muted);'>" + esc(r.score) + "/100</div></div>" +
         "</div>" +
         "<div class='stats-grid'>" +
-          "<div class='stat'><div class='stat-k'>Entry Trigger</div><div class='stat-v mono'>" + fmtPrice(r.entry_trigger) + "</div></div>" +
+          "<div class='stat'><div class='stat-k'>Entry Trigger</div><div class='stat-v mono'>" + fmtPrice(r.entry_trigger) + (r.current_price !== null ? "<div style='font-size:10px;color:#94a3b8;font-weight:500;margin-top:2px;' title='Updated: " + esc(r.price_updated_at || "scan") + "'>Now " + fmtPrice(r.current_price) + (r.price_updated_at ? " &middot; <span style='color:#38bdf8;'>" + esc(fmtSyncTime(r.price_updated_at)) + "</span>" : "") + "</div>" : "") + "</div></div>" +
           "<div class='stat'><div class='stat-k'>Current Stop</div><div class='stat-v mono'>" + fmtPrice(r.stop_loss) + " <span style='font-size:10px;color:var(--muted);'>(" + fmtPct(a.curRiskPct) + ")</span></div></div>" +
           "<div class='stat'><div class='stat-k'>ADR% / Ratio</div><div class='stat-v mono'>" + (r.adr_pct !== null ? r.adr_pct.toFixed(1) + "%" : "--") + " / " + (a.curRatio !== null ? a.curRatio.toFixed(2) + "x" : "--") + "</div></div>" +
           "<div class='stat'><div class='stat-k'>TP1 (2R) / TP2 (4R)</div><div class='stat-v mono' style='font-size:12px;'>" + fmtPrice(a.tp1) + " / " + fmtPrice(a.tp2) + "</div></div>" +
@@ -1725,7 +1798,7 @@
 
       return "<article class='card'>" +
         "<div class='card-head'>" +
-          "<div><div class='ticker'>" + esc(r.ticker) + "" + "</div>" +
+          "<div><div class='ticker'>" + esc(r.ticker) + yahooChartLink(r.ticker) + "</div>" +
           "<div style='display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;'>" +
             "<span class='badge badge-sky'>" + esc(r.setup_type) + "</span>" +
             "<span class='badge " + (a.rule.sec === "Leading" ? "badge-green" : (a.rule.sec === "Neutral" ? "badge-amber" : "badge-red")) + "'>" + esc(a.rule.sec) + "</span>" +
@@ -1739,7 +1812,7 @@
         "</div>" +
         "<div class='stats-grid'>" +
           "<div class='stat'><div class='stat-k'>Avg Entry / Shares</div><div class='stat-v mono'>" + fmtPrice(ep) + " &times; " + sh + "</div></div>" +
-          "<div class='stat'><div class='stat-k'>Current Price (edit)</div><input class='input mono' style='width:100%;margin-top:2px;padding:4px 6px;' type='number' step='0.01' data-curprice='" + esc(r.id) + "' value='" + esc(cp !== null ? cp : "") + "' /></div>" +
+          "<div class='stat'><div class='stat-k'>Current Price (edit)" + (r.price_updated_at ? " <span style='color:#38bdf8;font-weight:600;' title='Synced: " + esc(r.price_updated_at) + "'>" + esc(fmtSyncTime(r.price_updated_at)) + "</span>" : "") + "</div><input class='input mono' style='width:100%;margin-top:2px;padding:4px 6px;' type='number' step='0.01' data-curprice='" + esc(r.id) + "' value='" + esc(cp !== null ? cp : "") + "' /></div>" +
           "<div class='stat'><div class='stat-k'>Current Stop</div><div class='stat-v mono'>" + fmtPrice(r.stop_loss) + "</div></div>" +
           "<div class='stat'><div class='stat-k'>TP1 (2R) / TP2 (4R)</div><div class='stat-v mono' style='font-size:12px;'>" + fmtPrice(a.tp1) + " / " + fmtPrice(a.tp2) + "</div></div>" +
         "</div>" +
@@ -1848,7 +1921,7 @@
       var pnl = (ep !== null && xp !== null) ? (xp - ep) * sh : 0;
       var cls = pnl > 0 ? "pos" : (pnl < 0 ? "neg" : "");
       return "<tr>" +
-        "<td><strong>" + esc(r.ticker) + "</strong>" + "" + "</td>" +
+        "<td><strong>" + esc(r.ticker) + "</strong>" + yahooChartLink(r.ticker) + "</td>" +
         "<td><span class='badge " + (r.status === "STOPPED_OUT" ? "badge-red" : (r.status === "CLOSED_PARTIAL" ? "badge-amber" : "badge-green")) + "'>" + esc(r.status === "CLOSED_PARTIAL" ? "PARTIAL SCALE-OUT" : r.status.replace("_", " ")) + "</span></td>" +
         "<td class='mono'>" + fmtPrice(ep) + "</td>" +
         "<td class='mono'>" + fmtPrice(xp) + "</td>" +
@@ -1870,7 +1943,7 @@
     }
     var rows = list.map(function (r) {
       return "<tr>" +
-        "<td><strong>" + esc(r.ticker) + "</strong>" + "" + "</td>" +
+        "<td><strong>" + esc(r.ticker) + "</strong>" + yahooChartLink(r.ticker) + "</td>" +
         "<td>" + esc(r.setup_type) + "</td>" +
         "<td class='mono'>" + fmtPrice(r.entry_trigger) + "</td>" +
         "<td style='white-space:normal;min-width:200px;'>" + esc(r.invalidation_reason || r.notes || "--") + "</td>" +
@@ -1887,6 +1960,289 @@
       };
     }
     bindDeleteButtons(container);
+  }
+
+  var eodReportData = null;
+  var morningReportData = null;
+  var reportsSubTab = "morning";
+
+  function loadMorningReport(silent) {
+    var proto = "";
+    try {
+      if (typeof window !== "undefined" && window.location) proto = String(window.location.protocol || "");
+    } catch (e) {}
+    if (silent && proto !== "http:" && proto !== "https:") return;
+    if (typeof fetch !== "function") {
+      if (!silent) toast("Fetch unavailable in this preview.", "err");
+      return;
+    }
+    fetch("./morning_report.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        morningReportData = data;
+        if (state.activeTab === "eod") render();
+        if (!silent) toast("Loaded Morning Brief (" + (data.session_date || "latest") + ")", "ok");
+      })
+      .catch(function () {
+        if (!silent) toast("No ./morning_report.json found yet — run Morning Market-Open Report on GitHub Actions.", "err");
+      });
+  }
+
+  function loadEodReport(silent) {
+    var proto = "";
+    try {
+      if (typeof window !== "undefined" && window.location) proto = String(window.location.protocol || "");
+    } catch (e) {}
+    if (silent && proto !== "http:" && proto !== "https:") return;
+    if (typeof fetch !== "function") {
+      if (!silent) toast("Fetch unavailable in this preview.", "err");
+      return;
+    }
+    fetch("./daily_close_report.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        eodReportData = data;
+        if (state.activeTab === "eod") render();
+        if (!silent) toast("Loaded EOD report (" + (data.session_date || "latest") + ")", "ok");
+      })
+      .catch(function () {
+        if (!silent) toast("No ./daily_close_report.json found yet — run Daily Market-Close Report on GitHub Actions.", "err");
+      });
+  }
+
+  function bindReportTogglePills(container) {
+    var pills = container.querySelectorAll("[data-report-sub]");
+    for (var i = 0; i < pills.length; i++) {
+      pills[i].onclick = function () {
+        reportsSubTab = this.getAttribute("data-report-sub");
+        renderEodReport(container);
+      };
+    }
+  }
+
+  function renderMorningBrief(container, pillBar) {
+    var actionsUrl = "https://github.com/leoli17037/Qullamaggie-terminal/actions/workflows/morning-report.yml";
+    var topBar =
+      "<div class='toolbar'>" +
+        "<div class='toolbar-left'><strong style='font-size:14px;'>Morning Market-Open Brief</strong>" +
+        (morningReportData && morningReportData.session_date ? " <span class='badge badge-sky'>" + esc(morningReportData.session_date) + "</span>" : "") +
+        (morningReportData && morningReportData.market_regime ? " <span class='badge " + (morningReportData.market_regime === "Risk-On" ? "badge-green" : (morningReportData.market_regime === "Cautious" ? "badge-amber" : "badge-red")) + "'>" + esc(morningReportData.market_regime) + "</span>" : "") +
+        "</div>" +
+        "<div style='display:flex;gap:8px;flex-wrap:wrap;'>" +
+          "<button type='button' class='btn btn-sm btn-primary' id='btn-refresh-morning'>Refresh Morning Brief</button>" +
+          "<a class='btn btn-sm' href='" + actionsUrl + "' target='_blank' rel='noopener noreferrer'>Run Workflow</a>" +
+        "</div>" +
+      "</div>";
+
+    if (!morningReportData || typeof morningReportData !== "object") {
+      container.innerHTML = pillBar + topBar +
+        "<div class='empty'><h2>No Morning Brief Yet</h2>" +
+        "<p>Run the <strong>Morning Market-Open Report</strong> workflow on GitHub Actions (or via cron-job.org at 6:32 AM PT / 9:32 AM ET) to generate <code>morning_report.json</code>, then tap <strong>Refresh Morning Brief</strong>.</p>" +
+        "<div class='empty-actions'><a class='btn btn-primary' href='" + actionsUrl + "' target='_blank' rel='noopener noreferrer'>Open GitHub Actions Workflow</a></div></div>";
+      bindReportTogglePills(container);
+      var rm0 = document.getElementById("btn-refresh-morning");
+      if (rm0) rm0.onclick = function () { loadMorningReport(false); };
+      return;
+    }
+
+    var d = morningReportData;
+    var spy = d.spy || {};
+    var qqq = d.qqq || {};
+    function gapCard(name, o) {
+      var cls = (num(o.gap_pct) || 0) > 0 ? "pos" : ((num(o.gap_pct) || 0) < 0 ? "neg" : "");
+      return "<div class='card' style='padding:12px;'>" +
+        "<div style='display:flex;justify-content:space-between;align-items:center;'><strong>" + esc(name) + yahooChartLink(name) + "</strong><span class='mono " + cls + "' style='font-weight:700;'>" + fmtPrice(num(o.price)) + " (" + fmtPct(num(o.gap_pct), true) + " gap)</span></div>" +
+        "<div style='font-size:11px;color:var(--muted);margin-top:6px;'>Prev Close " + fmtPrice(num(o.prev_close)) + (num(o.volume) !== null ? " &middot; Vol " + Number(o.volume).toLocaleString() : "") + "</div>" +
+      "</div>";
+    }
+
+    var idxGrid = "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:10px;'>" + gapCard("SPY", spy) + gapCard("QQQ", qqq) + "</div>" +
+      (d.volume_rule ? "<div class='card' style='padding:10px 12px;margin-bottom:12px;font-size:12px;color:#cbd5e1;'><strong>Today's Rule:</strong> " + esc(d.volume_rule) + "</div>" : "");
+
+    var earn = Array.isArray(d.earnings_watch) ? d.earnings_watch : [];
+    var earnSec = earn.length ? ("<div class='card' style='padding:12px;margin-bottom:12px;border-color:rgba(239,68,68,0.45);'><h3 style='margin:0 0 8px;font-size:13px;color:#fca5a5;'>Earnings Watch (" + earn.length + ")</h3><ul style='margin:0;padding-left:18px;font-size:12px;'>" +
+      earn.map(function (e) {
+        var bCls = e.severity === "EARNINGS TODAY" ? "badge-red" : "badge-amber";
+        return "<li style='margin-bottom:4px;'><strong>" + esc(e.ticker) + "</strong>" + yahooChartLink(e.ticker) + " <span class='badge " + bCls + "'>" + esc(e.severity) + "</span> " + esc(e.date) + " (" + esc(String(e.days_away)) + "d)</li>";
+      }).join("") + "</ul></div>") : "";
+
+    var gapAbove = Array.isArray(d.gapping_above_pivot) ? d.gapping_above_pivot : [];
+    var gapSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Gapping Above Pivot (" + gapAbove.length + ")</h3>" +
+      (gapAbove.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No WATCHING setups gapping above entry pivot.</div>" :
+        "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th>Ticker</th><th>Price</th><th>Pivot</th><th>Gap %</th><th>Above By</th><th>Action</th></tr></thead><tbody>" +
+        gapAbove.map(function (g) {
+          return "<tr><td><strong>" + esc(g.ticker) + "</strong>" + yahooChartLink(g.ticker) + "</td><td class='mono'>" + fmtPrice(num(g.price)) + "</td><td class='mono'>" + fmtPrice(num(g.entry_trigger)) + "</td><td class='mono pos'>" + fmtPct(num(g.gap_pct), true) + "</td><td class='mono pos'>" + fmtPct(num(g.above_by_pct), true) + "</td><td><span class='badge badge-green'>Watch 5m ORH + Vol</span></td></tr>";
+        }).join("") + "</tbody></table></div>") + "</div>";
+
+    var nearEntry = Array.isArray(d.close_to_entry) ? d.close_to_entry : [];
+    var entrySec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Close to Entry Trigger (&le;2.5% or &le;0.5&times; ADR)</h3>" +
+      (nearEntry.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No WATCHING setups close to pivot right now.</div>" :
+        "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th>Ticker</th><th>Price</th><th>Pivot</th><th>Dist Away</th><th>Gap %</th><th>ADR%</th></tr></thead><tbody>" +
+        nearEntry.map(function (e) {
+          var cls = (num(e.gap_pct) || 0) > 0 ? "pos" : ((num(e.gap_pct) || 0) < 0 ? "neg" : "");
+          return "<tr><td><strong>" + esc(e.ticker) + "</strong>" + yahooChartLink(e.ticker) + "</td><td class='mono'>" + fmtPrice(num(e.price)) + "</td><td class='mono'>" + fmtPrice(num(e.entry_trigger)) + "</td><td class='mono'>" + fmtPct(num(e.dist_pct), false) + "</td><td class='mono " + cls + "'>" + fmtPct(num(e.gap_pct), true) + "</td><td class='mono'>" + (num(e.adr_pct) !== null ? num(e.adr_pct).toFixed(2) + "%" : "--") + "</td></tr>";
+        }).join("") + "</tbody></table></div>") + "</div>";
+
+    var nearStop = Array.isArray(d.close_to_stop) ? d.close_to_stop : [];
+    var stopSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Close to Stop Loss (OPEN First)</h3>" +
+      (nearStop.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No tickers close to stop loss.</div>" :
+        "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th>Ticker</th><th>Status</th><th>Price</th><th>Stop</th><th>Buffer</th><th>Alert</th></tr></thead><tbody>" +
+        nearStop.map(function (s) {
+          var tag = s.below_stop ? "<span class='badge badge-red'>Below Stop</span>" : "<span class='badge badge-amber'>Watch Stop</span>";
+          return "<tr><td><strong>" + esc(s.ticker) + "</strong>" + yahooChartLink(s.ticker) + "</td><td>" + esc(s.status) + "</td><td class='mono'>" + fmtPrice(num(s.price)) + "</td><td class='mono'>" + fmtPrice(num(s.stop_loss)) + "</td><td class='mono'>" + fmtPct(num(s.dist_pct), true) + "</td><td>" + tag + "</td></tr>";
+        }).join("") + "</tbody></table></div>") + "</div>";
+
+    var nearTp = Array.isArray(d.close_to_tp) ? d.close_to_tp : [];
+    var tpSec = nearTp.length ? ("<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Close to TP1 / TP2</h3>" +
+      "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th>Ticker</th><th>Level</th><th>Target</th><th>Price</th><th>Dist</th></tr></thead><tbody>" +
+      nearTp.map(function (tp) {
+        return "<tr><td><strong>" + esc(tp.ticker) + "</strong>" + yahooChartLink(tp.ticker) + "</td><td><span class='badge badge-sky'>" + esc(tp.level_name) + "</span></td><td class='mono'>" + fmtPrice(num(tp.level_price)) + "</td><td class='mono'>" + fmtPrice(num(tp.price)) + "</td><td class='mono'>" + fmtPct(num(tp.dist_pct), true) + "</td></tr>";
+      }).join("") + "</tbody></table></div></div>") : "";
+
+    var dil = Array.isArray(d.dilution_watch) ? d.dilution_watch : [];
+    var dilSec = dil.length ? ("<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Active Dilution / Shelf Filings</h3><ul style='margin:0;padding-left:18px;font-size:12px;color:#cbd5e1;'>" +
+      dil.map(function (x) {
+        var fl = Array.isArray(x.filings) ? x.filings.map(function (f) { return esc(f.form) + " (" + esc(f.date) + ")"; }).join(", ") : "";
+        return "<li style='margin-bottom:4px;'><strong>" + esc(x.ticker) + "</strong>" + yahooChartLink(x.ticker) + ": " + fl + "</li>";
+      }).join("") + "</ul></div>") : "";
+
+    var news = Array.isArray(d.news_alerts) ? d.news_alerts : [];
+    var newsSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Recent News (Last 24h)</h3>" +
+      (news.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No recent yfinance news headlines found in the last 24h.</div>" :
+        "<ul style='margin:0;padding-left:18px;font-size:12px;color:#cbd5e1;'>" + news.map(function (n) {
+          var t = n.url ? "<a href='" + esc(n.url) + "' target='_blank' rel='noopener noreferrer' style='color:#7dd3fc;'>" + esc(n.title) + "</a>" : esc(n.title);
+          return "<li style='margin-bottom:4px;'><strong>" + esc(n.ticker) + "</strong>: " + t + (n.publisher ? " <span style='color:var(--muted);'>(" + esc(n.publisher) + ")</span>" : "") + "</li>";
+        }).join("") + "</ul>") + "</div>";
+
+    container.innerHTML = pillBar + topBar + idxGrid + earnSec + gapSec + entrySec + stopSec + tpSec + dilSec + newsSec +
+      "<div style='font-size:11px;color:var(--muted);margin-top:8px;'>Generated: " + esc(d.generated_at || "") + "</div>";
+
+    bindReportTogglePills(container);
+    var rm = document.getElementById("btn-refresh-morning");
+    if (rm) rm.onclick = function () { loadMorningReport(false); };
+  }
+
+  function renderEodReport(container) {
+    var pillBar =
+      "<div class='toolbar' style='margin-bottom:8px;'>" +
+        "<div class='seg'>" +
+          "<button type='button' data-report-sub='morning' class='" + (reportsSubTab === "morning" ? "active" : "") + "'>Morning Brief</button>" +
+          "<button type='button' data-report-sub='eod' class='" + (reportsSubTab === "eod" ? "active" : "") + "'>EOD Report</button>" +
+        "</div>" +
+      "</div>";
+
+    if (reportsSubTab === "morning") {
+      renderMorningBrief(container, pillBar);
+      return;
+    }
+
+    var actionsUrl = "https://github.com/leoli17037/Qullamaggie-terminal/actions/workflows/daily-close-report.yml";
+    var topBar =
+      "<div class='toolbar'>" +
+        "<div class='toolbar-left'><strong style='font-size:14px;'>Daily Market-Close Report</strong>" +
+        (eodReportData && eodReportData.session_date ? " <span class='badge badge-sky'>" + esc(eodReportData.session_date) + "</span>" : "") +
+        (eodReportData && eodReportData.market_regime ? " <span class='badge " + (eodReportData.market_regime === "Risk-On" ? "badge-green" : (eodReportData.market_regime === "Cautious" ? "badge-amber" : "badge-red")) + "'>" + esc(eodReportData.market_regime) + "</span>" : "") +
+        "</div>" +
+        "<div style='display:flex;gap:8px;flex-wrap:wrap;'>" +
+          "<button type='button' class='btn btn-sm btn-primary' id='btn-refresh-eod'>Refresh EOD Report</button>" +
+          "<a class='btn btn-sm' href='" + actionsUrl + "' target='_blank' rel='noopener noreferrer'>Run Workflow</a>" +
+        "</div>" +
+      "</div>";
+
+    if (!eodReportData || typeof eodReportData !== "object") {
+      container.innerHTML = pillBar + topBar +
+        "<div class='empty'><h2>No Daily Close Report Yet</h2>" +
+        "<p>Run the <strong>Daily Market-Close Report</strong> workflow on GitHub Actions (or via cron-job.org after 1:15 PM PT / 4:15 PM ET) to generate <code>daily_close_report.json</code>, then tap <strong>Refresh EOD Report</strong>.</p>" +
+        "<div class='empty-actions'><a class='btn btn-primary' href='" + actionsUrl + "' target='_blank' rel='noopener noreferrer'>Open GitHub Actions Workflow</a></div></div>";
+      bindReportTogglePills(container);
+      var rb0 = document.getElementById("btn-refresh-eod");
+      if (rb0) rb0.onclick = function () { loadEodReport(false); };
+      return;
+    }
+
+    var d = eodReportData;
+    var spy = d.spy || {};
+    var qqq = d.qqq || {};
+    function idxCard(name, o) {
+      var cls = (num(o.day_pct) || 0) > 0 ? "pos" : ((num(o.day_pct) || 0) < 0 ? "neg" : "");
+      return "<div class='card' style='padding:12px;'>" +
+        "<div style='display:flex;justify-content:space-between;align-items:center;'><strong>" + esc(name) + yahooChartLink(name) + "</strong><span class='mono " + cls + "' style='font-weight:700;'>" + fmtPrice(num(o.close)) + " (" + fmtPct(num(o.day_pct), true) + ")</span></div>" +
+        "<div style='font-size:11px;color:var(--muted);margin-top:6px;'>10D " + fmtPrice(num(o.sma10)) + " &middot; 20D " + fmtPrice(num(o.sma20)) + " &middot; 50D " + fmtPrice(num(o.sma50)) + " &middot; RVOL " + (num(o.rvol) !== null ? num(o.rvol).toFixed(2) + "x" : "--") + "</div>" +
+      "</div>";
+    }
+
+    var idxGrid = "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:14px;'>" + idxCard("SPY", spy) + idxCard("QQQ", qqq) + "</div>";
+
+    var openMoves = Array.isArray(d.open_trade_moves) ? d.open_trade_moves : [];
+    var openSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Open Trades Daily Moves &amp; 10D SMA Trail Check</h3>" +
+      (openMoves.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No open trades in report.</div>" :
+        "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th>Ticker</th><th>Close</th><th>Day %</th><th>RVOL</th><th>10D / 20D SMA</th><th>Trail Signal</th></tr></thead><tbody>" +
+        openMoves.map(function (t) {
+          var cls = (num(t.day_pct) || 0) > 0 ? "pos" : ((num(t.day_pct) || 0) < 0 ? "neg" : "");
+          var sig = t.closed_below_stop ? "<span class='badge badge-red'>Below Stop</span>" : (t.below_sma20 ? "<span class='badge badge-red'>Below 20D SMA</span>" : (t.below_sma10 ? "<span class='badge badge-amber'>Below 10D SMA</span>" : "<span class='badge badge-green'>Above 10D</span>"));
+          return "<tr><td><strong>" + esc(t.ticker) + "</strong>" + yahooChartLink(t.ticker) + "</td><td class='mono'>" + fmtPrice(num(t.close)) + "</td><td class='mono " + cls + "'>" + fmtPct(num(t.day_pct), true) + "</td><td class='mono'>" + (num(t.rvol) !== null ? num(t.rvol).toFixed(2) + "x" : "--") + "</td><td class='mono'>" + fmtPrice(num(t.sma10)) + " / " + fmtPrice(num(t.sma20)) + "</td><td>" + sig + "</td></tr>";
+        }).join("") + "</tbody></table></div>") + "</div>";
+
+    var prox = Array.isArray(d.approaching_levels) ? d.approaching_levels : [];
+    var proxSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Approaching Stop / TP / Pivot (&le;3% or &le;0.75&times; ADR)</h3>" +
+      (prox.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No tickers currently within proximity thresholds.</div>" :
+        "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th>Ticker</th><th>Status</th><th>Level</th><th>Target</th><th>Close</th><th>Distance</th></tr></thead><tbody>" +
+        prox.map(function (a) {
+          var isStop = String(a.level_name || "").indexOf("stop") !== -1;
+          return "<tr><td><strong>" + esc(a.ticker) + "</strong>" + yahooChartLink(a.ticker) + "</td><td>" + esc(a.status) + "</td><td><span class='badge " + (isStop ? "badge-red" : "badge-sky") + "'>" + esc(a.level_name) + "</span></td><td class='mono'>" + fmtPrice(num(a.level_price)) + "</td><td class='mono'>" + fmtPrice(num(a.close)) + "</td><td class='mono'>" + fmtPct(num(a.dist_pct), true) + "</td></tr>";
+        }).join("") + "</tbody></table></div>") + "</div>";
+
+    var watchMoves = Array.isArray(d.watchlist_moves) ? d.watchlist_moves : [];
+    var watchSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Watchlist Daily Moves (" + watchMoves.length + ")</h3>" +
+      (watchMoves.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No watchlist setups in report.</div>" :
+        "<div class='table-wrap'><table style='font-size:12px;'><thead><tr><th>Ticker</th><th>Close</th><th>Day %</th><th>RVOL</th><th>Pivot (Dist)</th><th>Status</th></tr></thead><tbody>" +
+        watchMoves.map(function (w) {
+          var cls = (num(w.day_pct) || 0) > 0 ? "pos" : ((num(w.day_pct) || 0) < 0 ? "neg" : "");
+          var st = w.closed_below_stop ? "<span class='badge badge-red'>&lt; Stop</span>" : (w.below_sma20 ? "<span class='badge badge-amber'>&lt; 20D SMA</span>" : "<span class='badge badge-green'>Intact</span>");
+          return "<tr><td><strong>" + esc(w.ticker) + "</strong>" + yahooChartLink(w.ticker) + "</td><td class='mono'>" + fmtPrice(num(w.close)) + "</td><td class='mono " + cls + "'>" + fmtPct(num(w.day_pct), true) + "</td><td class='mono'>" + (num(w.rvol) !== null ? num(w.rvol).toFixed(2) + "x" : "--") + "</td><td class='mono'>" + fmtPrice(num(w.entry_trigger)) + (num(w.dist_entry_pct) !== null ? " (" + fmtPct(num(w.dist_entry_pct), true) + ")" : "") + "</td><td>" + st + "</td></tr>";
+        }).join("") + "</tbody></table></div>") + "</div>";
+
+    var inv = Array.isArray(d.invalidated_today) ? d.invalidated_today : [];
+    var invSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Invalidated / Removed Today (" + inv.length + ")</h3>" +
+      (inv.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>None invalidated today.</div>" :
+        "<ul style='margin:0;padding-left:18px;font-size:12px;color:#cbd5e1;'>" + inv.map(function (i) { return "<li><strong>" + esc(i.ticker) + "</strong>: " + esc(i.invalidation_reason || "Invalidated") + "</li>"; }).join("") + "</ul>") + "</div>";
+
+    var secList = Array.isArray(d.new_sec_filings) ? d.new_sec_filings : [];
+    var secSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>New SEC Filings (Last 3 Days)</h3>" +
+      (secList.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No new 8-K, Form 4, or dilution/shelf filings in the last 3 days.</div>" :
+        "<ul style='margin:0;padding-left:18px;font-size:12px;color:#cbd5e1;'>" + secList.map(function (f) {
+          if (f.error) return "<li style='color:#fcd34d;'><strong>" + esc(f.ticker) + "</strong>: " + esc(f.error) + "</li>";
+          return "<li><strong>" + esc(f.ticker) + "</strong> &middot; <span class='badge " + (f.category === "Dilution/Shelf" ? "badge-red" : "badge-sky") + "'>" + esc(f.form) + "</span> " + esc(f.date) + " (" + esc(f.category) + ")</li>";
+        }).join("") + "</ul>") + "</div>";
+
+    var news = Array.isArray(d.major_news) ? d.major_news : [];
+    var newsSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Major News (Last 48h)</h3>" +
+      (news.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No recent yfinance news headlines found.</div>" :
+        "<ul style='margin:0;padding-left:18px;font-size:12px;color:#cbd5e1;'>" + news.map(function (n) {
+          var t = n.url ? "<a href='" + esc(n.url) + "' target='_blank' rel='noopener noreferrer' style='color:#7dd3fc;'>" + esc(n.title) + "</a>" : esc(n.title);
+          return "<li style='margin-bottom:4px;'><strong>" + esc(n.ticker) + "</strong>: " + t + (n.publisher ? " <span style='color:var(--muted);'>(" + esc(n.publisher) + ")</span>" : "") + "</li>";
+        }).join("") + "</ul>") + "</div>";
+
+    var earn = Array.isArray(d.earnings_soon) ? d.earnings_soon : [];
+    var earnSec = earn.length ? ("<div class='card' style='padding:12px;margin-bottom:12px;border-color:rgba(239,68,68,0.45);'><h3 style='margin:0 0 8px;font-size:13px;color:#fca5a5;'>Earnings Soon (&le;7d)</h3><ul style='margin:0;padding-left:18px;font-size:12px;'>" + earn.map(function (e) { return "<li><strong>" + esc(e.ticker) + "</strong>: " + esc(e.date) + " (" + esc(String(e.days_away)) + "d away)</li>"; }).join("") + "</ul></div>") : "";
+
+    var focus = Array.isArray(d.tomorrow_focus) ? d.tomorrow_focus : [];
+    var focusSec = "<div class='card' style='padding:12px;margin-bottom:12px;'><h3 style='margin:0 0 8px;font-size:13px;'>Tomorrow's Focus</h3>" +
+      (focus.length === 0 ? "<div style='color:var(--muted);font-size:12px;'>No specific alerts queued for tomorrow's open.</div>" :
+        "<ul style='margin:0;padding-left:18px;font-size:12px;color:#cbd5e1;'>" + focus.map(function (x) { return "<li style='margin-bottom:3px;'>" + esc(x) + "</li>"; }).join("") + "</ul>") + "</div>";
+
+    container.innerHTML = pillBar + topBar + idxGrid + earnSec + openSec + proxSec + watchSec + focusSec + invSec + secSec + newsSec +
+      "<div style='font-size:11px;color:var(--muted);margin-top:8px;'>Generated: " + esc(d.generated_at || "") + "</div>";
+
+    bindReportTogglePills(container);
+    var rb = document.getElementById("btn-refresh-eod");
+    if (rb) rb.onclick = function () { loadEodReport(false); };
   }
 
   function renderScreener(container) {
@@ -2239,10 +2595,10 @@
     openModal(
       "<h3>Promote " + esc(r.ticker) + " to Open Trade</h3>" +
       "<div class='form-grid'>" +
-        "<div class='field'><label>Entry Price ($)</label><input id='p-entry' class='input mono' type='number' step='0.01' value='" + esc(r.entry_trigger !== null ? r.entry_trigger : "") + "' /></div>" +
+        "<div class='field'><label>Entry Price ($)</label><input id='p-entry' class='input mono' type='number' step='0.01' value='" + esc(r.current_price !== null ? r.current_price : (r.entry_trigger !== null ? r.entry_trigger : "")) + "' /></div>" +
         "<div class='field'><label>Shares (Rec: " + a.recShares + ")</label><input id='p-sh' class='input mono' type='number' value='" + (a.recShares > 0 ? a.recShares : 10) + "' /></div>" +
         "<div class='field'><label>Stop Loss ($)</label><input id='p-stop' class='input mono' type='number' step='0.01' value='" + esc(a.sugStop !== null ? a.sugStop : (r.stop_loss !== null ? r.stop_loss : "")) + "' /></div>" +
-        "<div class='field'><label>Current Price ($)</label><input id='p-cur' class='input mono' type='number' step='0.01' value='" + esc(r.current_price !== null ? r.current_price : (r.entry_trigger !== null ? r.entry_trigger : "")) + "' /></div>" +
+        "<div class='field'><label>Current Price ($)" + (r.price_updated_at ? " <span style='color:#38bdf8;font-size:10px;'>synced " + esc(fmtSyncTime(r.price_updated_at)) + "</span>" : "") + "</label><input id='p-cur' class='input mono' type='number' step='0.01' value='" + esc(r.current_price !== null ? r.current_price : (r.entry_trigger !== null ? r.entry_trigger : "")) + "' /></div>" +
       "</div>" +
       "<div class='modal-foot'><button type='button' class='btn' data-close-modal>Cancel</button><button type='button' class='btn btn-green' id='p-go'>Enter Trade</button></div>"
     );
@@ -2391,9 +2747,15 @@ var bAdd = document.getElementById("btn-add-setup");
 window.__openTab = function (t) { state.activeTab = t; render(); };
       window.__applyActiveWatchlist = applyActiveWatchlist;
       window.__showTriggerModal = showTriggerModal;
+      window.__syncPricesFromTriggerStatus = syncPricesFromTriggerStatus;
+      window.__showPromoteModal = showPromoteModal;
+      window.__setEodReport = function (d) { eodReportData = d; reportsSubTab = "eod"; state.activeTab = "eod"; render(); };
+      window.__setMorningReport = function (d) { morningReportData = d; reportsSubTab = "morning"; state.activeTab = "eod"; render(); };
 
       // Silently auto-load latest repo scan when hosted over http:// or https://
       loadLatestRepoScan(true);
+      loadMorningReport(true);
+      loadEodReport(true);
     } catch (err) {
       var box = document.getElementById("fatal-error");
       if (box) {
