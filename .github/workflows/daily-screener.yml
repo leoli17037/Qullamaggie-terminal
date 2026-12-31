@@ -9,7 +9,6 @@ permissions:
 jobs:
   run-screener:
     runs-on: ubuntu-latest
-    # Free Basic Massive API (5 calls/min): ~68 grouped_daily calls + <=15 ticker details = ~17 min total
     timeout-minutes: 30
 
     steps:
@@ -34,18 +33,20 @@ jobs:
           MIN_DOLLAR_VOL: '20000000'
           MIN_ADR20: '4.0'
           MAX_RESULTS: '15'
+          MAX_WATCH_DAYS: '15'
           OUTPUT_PATH: 'screener_results.json'
+          WATCHLIST_PATH: 'active_watchlist.json'
         run: python screener.py
 
-      - name: Commit screener_results.json if changed
+      - name: Commit screener_results.json & active_watchlist.json if changed
         run: |
-          if [ -n "$(git status --porcelain screener_results.json)" ]; then
+          if [ -n "$(git status --porcelain screener_results.json active_watchlist.json)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add screener_results.json
-            git commit -m "chore: update screener_results.json ($(date -u +'%Y-%m-%d'))"
+            git add screener_results.json active_watchlist.json
+            git commit -m "chore: update screener_results.json & active_watchlist.json ($(date -u +'%Y-%m-%d'))"
             git pull --rebase --autostash origin main
             git push
           else
-            echo "No changes to screener_results.json."
+            echo "No changes to screener_results.json or active_watchlist.json."
           fi
