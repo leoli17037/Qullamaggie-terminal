@@ -1,0 +1,56 @@
+name: Morning Market-Open Report
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: 'Bypass weekend/NYSE holiday skip (1 = yes, 0 = no)'
+        required: false
+        default: '0'
+      send_discord:
+        description: 'Send Discord summary (1 = yes, 0 = mute)'
+        required: false
+        default: '1'
+
+permissions:
+  contents: write
+
+jobs:
+  morning-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install yfinance
+
+      - name: Run Morning Market-Open Report
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          WATCHLIST_PATH: 'active_watchlist.json'
+          INPUT_PATH: 'screener_results.json'
+          OUTPUT_PATH: 'morning_report.json'
+          FORCE_RUN: ${{ inputs.force_run != '' && inputs.force_run || '0' }}
+          SEND_DISCORD: ${{ inputs.send_discord != '' && inputs.send_discord || '1' }}
+        run: python morning_report.py
+
+      - name: Commit morning_report.json if changed
+        run: |
+          if [ -n "$(git status --porcelain morning_report.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add morning_report.json
+            git commit -m "chore: update morning_report.json ($(date -u +'%Y-%m-%d'))"
+            git pull --rebase --autostash origin main
+            git push
+          else
+            echo "No changes to morning_report.json."
+          fi
