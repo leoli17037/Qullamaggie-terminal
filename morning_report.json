@@ -1,0 +1,371 @@
+{
+  "generated_at": "2026-12-31T13:32:22.568688+00:00",
+  "session_date": "2026-12-31",
+  "market_regime": "Cautious",
+  "volume_rule": "Require >=2.0x vol pace; half risk (0.25%-0.5%).",
+  "spy": {
+    "price": 729.61,
+    "prev_close": 736.27,
+    "gap_pct": -0.9,
+    "volume": 50372100
+  },
+  "qqq": {
+    "price": 669.63,
+    "prev_close": 674.72,
+    "gap_pct": -0.75,
+    "volume": 29927100
+  },
+  "gapping_above_pivot": [],
+  "close_to_entry": [
+    {
+      "ticker": "CRTO",
+      "price": 26.57,
+      "entry_trigger": 26.76,
+      "dist_pct": 0.72,
+      "gap_pct": 0.11,
+      "adr_pct": 4.23
+    },
+    {
+      "ticker": "RBLX",
+      "price": 79.05,
+      "entry_trigger": 79.78,
+      "dist_pct": 0.92,
+      "gap_pct": 0.09,
+      "adr_pct": 4.72
+    },
+    {
+      "ticker": "EXTR",
+      "price": 35.48,
+      "entry_trigger": 35.86,
+      "dist_pct": 1.07,
+      "gap_pct": 2.48,
+      "adr_pct": 4.83
+    },
+    {
+      "ticker": "NTSK",
+      "price": 44.88,
+      "entry_trigger": 45.42,
+      "dist_pct": 1.2,
+      "gap_pct": 8.17,
+      "adr_pct": 7.14
+    },
+    {
+      "ticker": "ATEN",
+      "price": 49.16,
+      "entry_trigger": 50.17,
+      "dist_pct": 2.05,
+      "gap_pct": 3.95,
+      "adr_pct": 5.65
+    },
+    {
+      "ticker": "FTNT",
+      "price": 214.82,
+      "entry_trigger": 219.22,
+      "dist_pct": 2.05,
+      "gap_pct": 3.27,
+      "adr_pct": 5.07
+    },
+    {
+      "ticker": "BBNX",
+      "price": 25.6,
+      "entry_trigger": 26.49,
+      "dist_pct": 3.48,
+      "gap_pct": -1.46,
+      "adr_pct": 7.6
+    }
+  ],
+  "close_to_stop": [
+    {
+      "ticker": "CHTR",
+      "status": "WATCHING",
+      "price": 179.2,
+      "stop_loss": 178.75,
+      "dist_pct": 0.25,
+      "below_stop": false,
+      "gap_pct": -2.05,
+      "priority": 1
+    },
+    {
+      "ticker": "CRTO",
+      "status": "WATCHING",
+      "price": 26.57,
+      "stop_loss": 26.44,
+      "dist_pct": 0.49,
+      "below_stop": false,
+      "gap_pct": 0.11,
+      "priority": 1
+    },
+    {
+      "ticker": "LIFE",
+      "status": "WATCHING",
+      "price": 45.57,
+      "stop_loss": 45.33,
+      "dist_pct": 0.53,
+      "below_stop": false,
+      "gap_pct": -2.48,
+      "priority": 1
+    },
+    {
+      "ticker": "BRBR",
+      "status": "WATCHING",
+      "price": 17.8,
+      "stop_loss": 17.69,
+      "dist_pct": 0.62,
+      "below_stop": false,
+      "gap_pct": -1.33,
+      "priority": 1
+    },
+    {
+      "ticker": "LSCC",
+      "status": "WATCHING",
+      "price": 179.83,
+      "stop_loss": 178.56,
+      "dist_pct": 0.71,
+      "below_stop": false,
+      "gap_pct": -0.46,
+      "priority": 1
+    },
+    {
+      "ticker": "APP",
+      "status": "WATCHING",
+      "price": 495.14,
+      "stop_loss": 490.58,
+      "dist_pct": 0.92,
+      "below_stop": false,
+      "gap_pct": 0.24,
+      "priority": 1
+    },
+    {
+      "ticker": "SLGL",
+      "status": "WATCHING",
+      "price": 250.17,
+      "stop_loss": 246.76,
+      "dist_pct": 1.36,
+      "below_stop": false,
+      "gap_pct": -3.21,
+      "priority": 1
+    },
+    {
+      "ticker": "AVL",
+      "status": "WATCHING",
+      "price": 39.17,
+      "stop_loss": 38.6,
+      "dist_pct": 1.46,
+      "below_stop": false,
+      "gap_pct": -2.25,
+      "priority": 1
+    },
+    {
+      "ticker": "RBLX",
+      "status": "WATCHING",
+      "price": 79.05,
+      "stop_loss": 77.72,
+      "dist_pct": 1.68,
+      "below_stop": false,
+      "gap_pct": 0.09,
+      "priority": 1
+    },
+    {
+      "ticker": "LFTO",
+      "status": "WATCHING",
+      "price": 33.81,
+      "stop_loss": 33.2,
+      "dist_pct": 1.8,
+      "below_stop": false,
+      "gap_pct": 0.03,
+      "priority": 1
+    },
+    {
+      "ticker": "FTNT",
+      "status": "WATCHING",
+      "price": 214.82,
+      "stop_loss": 210.58,
+      "dist_pct": 1.97,
+      "below_stop": false,
+      "gap_pct": 3.27,
+      "priority": 1
+    },
+    {
+      "ticker": "EXTR",
+      "status": "WATCHING",
+      "price": 35.48,
+      "stop_loss": 34.73,
+      "dist_pct": 2.11,
+      "below_stop": false,
+      "gap_pct": 2.48,
+      "priority": 1
+    },
+    {
+      "ticker": "ATEN",
+      "status": "WATCHING",
+      "price": 49.16,
+      "stop_loss": 48.03,
+      "dist_pct": 2.3,
+      "below_stop": false,
+      "gap_pct": 3.95,
+      "priority": 1
+    },
+    {
+      "ticker": "BBNX",
+      "status": "WATCHING",
+      "price": 25.6,
+      "stop_loss": 24.97,
+      "dist_pct": 2.46,
+      "below_stop": false,
+      "gap_pct": -1.46,
+      "priority": 1
+    }
+  ],
+  "close_to_tp": [],
+  "earnings_watch": [],
+  "dilution_watch": [
+    {
+      "ticker": "ATEN",
+      "status": "WATCHING",
+      "filings": [
+        {
+          "form": "424B5",
+          "date": "2026-12-09",
+          "days_ago": 22
+        },
+        {
+          "form": "424B5",
+          "date": "2026-12-03",
+          "days_ago": 28
+        }
+      ]
+    },
+    {
+      "ticker": "LSCC",
+      "status": "WATCHING",
+      "filings": [
+        {
+          "form": "S-3ASR",
+          "date": "2026-10-14",
+          "days_ago": 78
+        }
+      ]
+    }
+  ],
+  "news_alerts": [
+    {
+      "ticker": "APP",
+      "title": "You Didn't Miss Clear Signs Before AppLovin's Run",
+      "publisher": "Trefis",
+      "published_at": "2026-12-31T11:55:16+00:00",
+      "url": "https://www.trefis.com/stock/app/articles/640622/you-didn-t-miss-clear-signs-before-applovin-s-run/2026-12-31"
+    },
+    {
+      "ticker": "APP",
+      "title": "Zeta Global vs. AppLovin: Which AI Ad Tech Stock is the Better Buy?",
+      "publisher": "Zacks",
+      "published_at": "2026-12-30T17:23:00+00:00",
+      "url": "https://finance.yahoo.com/media-advertising/articles/zeta-global-vs-applovin-ai-172300429.html"
+    },
+    {
+      "ticker": "ATEN",
+      "title": "Cybersecurity Stocks Gaining Attention As Quantum Risk Pulls Security Spending Forward",
+      "publisher": "Simply Wall St.",
+      "published_at": "2026-12-30T18:07:44+00:00",
+      "url": "https://finance.yahoo.com/technology/articles/cybersecurity-stocks-gaining-attention-quantum-180744918.html"
+    },
+    {
+      "ticker": "ATEN",
+      "title": "Cisco Stock Leads a Surprising Wall Street Shift for 2027",
+      "publisher": "GuruFocus.com",
+      "published_at": "2026-12-30T15:32:32+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/cisco-stock-leads-surprising-wall-153232546.html"
+    },
+    {
+      "ticker": "BRBR",
+      "title": "BellRing Brands (BRBR) Stock Trades Below Fair Value As Cash Flow Holds Up",
+      "publisher": "Simply Wall St.",
+      "published_at": "2026-12-31T06:07:50+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/bellring-brands-brbr-stock-trades-060750562.html"
+    },
+    {
+      "ticker": "BRBR",
+      "title": "Is BellRing Brands (BRBR) Overvalued As Investors Weigh Leadership Change And Margin Recovery?",
+      "publisher": "Simply Wall St.",
+      "published_at": "2026-12-31T05:09:27+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/bellring-brands-brbr-overvalued-investors-050927967.html"
+    },
+    {
+      "ticker": "CHTR",
+      "title": "Charter Communications (CHTR) Dropped, So What Is Driving Attention Now?",
+      "publisher": "Simply Wall St.",
+      "published_at": "2026-12-31T13:08:15+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/charter-communications-chtr-dropped-driving-130815575.html"
+    },
+    {
+      "ticker": "CHTR",
+      "title": "Comcast Yields Nearly 5% and Pays Out Less Than 30% of Its Quarterly Free Cash Flow in Dividends",
+      "publisher": "24/7 Wall St.",
+      "published_at": "2026-12-31T12:47:41+00:00",
+      "url": "https://247wallst.com/investing/2026/12/31/comcast-yields-nearly-5-and-pays-out-less-than-30-of-its-quarterly-free-cash-flow-in-dividends/"
+    },
+    {
+      "ticker": "EXTR",
+      "title": "Arista Stock Prices In Growth Management Expects To Slow",
+      "publisher": "Trefis",
+      "published_at": "2026-12-30T16:40:08+00:00",
+      "url": "https://www.trefis.com/stock/anet/articles/640149/arista-stock-prices-in-growth-management-expects-to-slow/2026-12-30"
+    },
+    {
+      "ticker": "EXTR",
+      "title": "Cisco Stock Leads a Surprising Wall Street Shift for 2027",
+      "publisher": "GuruFocus.com",
+      "published_at": "2026-12-30T15:32:32+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/cisco-stock-leads-surprising-wall-153232546.html"
+    },
+    {
+      "ticker": "FTNT",
+      "title": "Missed Fortinet (FTNT)'s 176% Run? Here Is What Holders Saw",
+      "publisher": "Simply Wall St.",
+      "published_at": "2026-12-31T13:08:40+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/missed-fortinet-ftnt-176-run-130840205.html"
+    },
+    {
+      "ticker": "FTNT",
+      "title": "Fortinet Stock Hits a One-Year High With Billings Growing Faster Than Sales",
+      "publisher": "GuruFocus.com",
+      "published_at": "2026-12-31T12:48:22+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/fortinet-stock-hits-one-high-124822238.html"
+    },
+    {
+      "ticker": "LSCC",
+      "title": "Analyst data reveals Wall Street\u2019s top consensus chip stock buys for 2027",
+      "publisher": "Investing.com",
+      "published_at": "2026-12-31T12:18:39+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/analyst-data-reveals-wall-street-121839344.html"
+    },
+    {
+      "ticker": "LSCC",
+      "title": "Chamath Palihapitiya Crowns Micron, Samsung And SK Hynix 2026\u2019s Big Winners \u2014 Says MU CEO Made Investors Nearly $600B",
+      "publisher": "Stocktwits",
+      "published_at": "2026-12-31T02:25:12+00:00",
+      "url": "https://stocktwits.com/news-articles/markets/equity/chamath-palihapitiya-micron-samsung-sk-hynix-2026-winners-mu-ceo-investors-600b/cN3GAWxRaXI"
+    },
+    {
+      "ticker": "NTSK",
+      "title": "Netskope's Run Rewarded Patience More Than Foresight",
+      "publisher": "Trefis",
+      "published_at": "2026-12-31T11:50:27+00:00",
+      "url": "https://www.trefis.com/stock/ntsk/articles/640620/netskope-s-run-rewarded-patience-more-than-foresight/2026-12-31"
+    },
+    {
+      "ticker": "NTSK",
+      "title": "Wall Street Is Betting Big on Netskope (NTSK). Here\u2019s Why",
+      "publisher": "Insider Monkey",
+      "published_at": "2026-12-31T03:53:34+00:00",
+      "url": "https://finance.yahoo.com/markets/stocks/articles/wall-street-betting-big-netskope-035334848.html"
+    },
+    {
+      "ticker": "RBLX",
+      "title": "Snap Soars 6% on Landmark Teen Safety Settlement of Up to $500 Million: \u201cAn Important Step Forward\u201d",
+      "publisher": "TIKR",
+      "published_at": "2026-12-30T21:21:14+00:00",
+      "url": "https://www.tikr.com/blog/snap-soars-6-on-landmark-teen-safety-settlement-of-up-to-500-million-an-important-step-forward?ref=yahoofinance&tlnk=yf-261230-3657p8m2"
+    }
+  ]
+}
