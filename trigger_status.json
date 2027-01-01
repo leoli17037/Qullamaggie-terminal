@@ -1,25 +1,24 @@
 {
-  "checked_at": "2027-01-01T13:15:49.798447+00:00",
+  "checked_at": "2027-01-01T13:20:34.744682+00:00",
   "hits": [
     {
-      "level": 263.56,
-      "price": 267.96,
+      "level": 33.44,
+      "price": 32.54,
       "state": "TRIGGERED_NOW",
       "status": "WATCHING",
-      "ticker": "SLGL",
+      "ticker": "DMRA",
       "touched_at": null,
-      "touched_price": 267.96,
-      "type": "ENTRY_TRIGGER",
-      "vol_pace": 39.67
+      "touched_price": 32.54,
+      "type": "WATCH_STOP_BREACH"
     },
     {
-      "level": 48.03,
-      "price": 47.98,
+      "level": 38.65,
+      "price": 37.79,
       "state": "TRIGGERED_NOW",
       "status": "WATCHING",
-      "ticker": "ATEN",
+      "ticker": "AVL",
       "touched_at": null,
-      "touched_price": 47.98,
+      "touched_price": 37.79,
       "type": "WATCH_STOP_BREACH"
     },
     {
@@ -31,59 +30,9 @@
       "touched_at": null,
       "touched_price": 17.69,
       "type": "WATCH_STOP_BREACH"
-    },
-    {
-      "level": 45.33,
-      "price": 45.31,
-      "state": "TRIGGERED_NOW",
-      "status": "WATCHING",
-      "ticker": "LIFE",
-      "touched_at": null,
-      "touched_price": 45.31,
-      "type": "WATCH_STOP_BREACH"
-    },
-    {
-      "level": 38.6,
-      "price": 37.79,
-      "state": "TRIGGERED_NOW",
-      "status": "WATCHING",
-      "ticker": "AVL",
-      "touched_at": null,
-      "touched_price": 37.79,
-      "type": "WATCH_STOP_BREACH"
-    },
-    {
-      "level": 34.73,
-      "price": 34.49,
-      "state": "TRIGGERED_NOW",
-      "status": "WATCHING",
-      "ticker": "EXTR",
-      "touched_at": null,
-      "touched_price": 34.49,
-      "type": "WATCH_STOP_BREACH"
-    },
-    {
-      "level": 178.75,
-      "price": 177.66,
-      "state": "TRIGGERED_NOW",
-      "status": "WATCHING",
-      "ticker": "CHTR",
-      "touched_at": null,
-      "touched_price": 177.66,
-      "type": "WATCH_STOP_BREACH"
-    },
-    {
-      "level": 178.56,
-      "price": 175.84,
-      "state": "TRIGGERED_NOW",
-      "status": "WATCHING",
-      "ticker": "LSCC",
-      "touched_at": null,
-      "touched_price": 175.84,
-      "type": "WATCH_STOP_BREACH"
     }
   ],
-  "hits_count": 8,
+  "hits_count": 3,
   "min_vol_pace": 1.5,
   "source": "yfinance",
   "tickers": {
@@ -96,9 +45,9 @@
       "low_at": null,
       "price": 493.24,
       "status": "WATCHING",
-      "stop_loss": 490.58,
-      "target_1": 549.41,
-      "target_2": 588.63,
+      "stop_loss": 483.67,
+      "target_1": 563.23,
+      "target_2": 616.27,
       "vol_pace": null
     },
     "ATEN": {
@@ -110,9 +59,9 @@
       "low_at": null,
       "price": 47.98,
       "status": "WATCHING",
-      "stop_loss": 48.03,
-      "target_1": 54.45,
-      "target_2": 58.73,
+      "stop_loss": 47.35,
+      "target_1": 55.81,
+      "target_2": 61.45,
       "vol_pace": null
     },
     "AVL": {
@@ -124,9 +73,9 @@
       "low_at": null,
       "price": 37.79,
       "status": "WATCHING",
-      "stop_loss": 38.6,
-      "target_1": 48.17,
-      "target_2": 54.55,
+      "stop_loss": 38.65,
+      "target_1": 48.07,
+      "target_2": 54.35,
       "vol_pace": null
     },
     "BBNX": {
@@ -138,9 +87,9 @@
       "low_at": null,
       "price": 25.54,
       "status": "WATCHING",
-      "stop_loss": 24.97,
-      "target_1": 29.53,
-      "target_2": 32.57,
+      "stop_loss": 24.9,
+      "target_1": 29.67,
+      "target_2": 32.85,
       "vol_pace": null
     },
     "BRBR": {
@@ -157,20 +106,6 @@
       "target_2": 20.79,
       "vol_pace": null
     },
-    "CHTR": {
-      "bars_checked": 0,
-      "entry_trigger": 187.23,
-      "high": null,
-      "high_at": null,
-      "low": null,
-      "low_at": null,
-      "price": 177.66,
-      "status": "WATCHING",
-      "stop_loss": 178.75,
-      "target_1": 204.19,
-      "target_2": 221.15,
-      "vol_pace": null
-    },
     "CRTO": {
       "bars_checked": 0,
       "entry_trigger": 26.76,
@@ -185,18 +120,18 @@
       "target_2": 28.04,
       "vol_pace": null
     },
-    "EXTR": {
+    "DMRA": {
       "bars_checked": 0,
-      "entry_trigger": 35.86,
+      "entry_trigger": 36.04,
       "high": null,
       "high_at": null,
       "low": null,
       "low_at": null,
-      "price": 34.49,
+      "price": 32.54,
       "status": "WATCHING",
-      "stop_loss": 34.73,
-      "target_1": 38.12,
-      "target_2": 40.38,
+      "stop_loss": 33.44,
+      "target_1": 41.24,
+      "target_2": 46.44,
       "vol_pace": null
     },
     "FTNT": {
@@ -208,9 +143,9 @@
       "low_at": null,
       "price": 213.67,
       "status": "WATCHING",
-      "stop_loss": 210.58,
-      "target_1": 236.5,
-      "target_2": 253.78,
+      "stop_loss": 209.15,
+      "target_1": 239.36,
+      "target_2": 259.5,
       "vol_pace": null
     },
     "LFTO": {
@@ -222,9 +157,9 @@
       "low_at": null,
       "price": 33.48,
       "status": "WATCHING",
-      "stop_loss": 33.2,
-      "target_1": 39.02,
-      "target_2": 42.9,
+      "stop_loss": 33.32,
+      "target_1": 38.78,
+      "target_2": 42.42,
       "vol_pace": null
     },
     "LIFE": {
@@ -236,23 +171,23 @@
       "low_at": null,
       "price": 45.31,
       "status": "WATCHING",
-      "stop_loss": 45.33,
-      "target_1": 51.99,
-      "target_2": 56.43,
+      "stop_loss": 44.79,
+      "target_1": 53.07,
+      "target_2": 58.59,
       "vol_pace": null
     },
-    "LSCC": {
+    "NET": {
       "bars_checked": 0,
-      "entry_trigger": 190.98,
+      "entry_trigger": 428.58,
       "high": null,
       "high_at": null,
       "low": null,
       "low_at": null,
-      "price": 175.84,
+      "price": 410.41,
       "status": "WATCHING",
-      "stop_loss": 178.56,
-      "target_1": 215.82,
-      "target_2": 240.66,
+      "stop_loss": 403.73,
+      "target_1": 478.28,
+      "target_2": 527.98,
       "vol_pace": null
     },
     "NTSK": {
@@ -264,41 +199,83 @@
       "low_at": null,
       "price": 43.72,
       "status": "WATCHING",
-      "stop_loss": 42.17,
-      "target_1": 51.92,
-      "target_2": 58.42,
+      "stop_loss": 42.4,
+      "target_1": 51.46,
+      "target_2": 57.5,
+      "vol_pace": null
+    },
+    "PLAY": {
+      "bars_checked": 0,
+      "entry_trigger": 11.23,
+      "high": null,
+      "high_at": null,
+      "low": null,
+      "low_at": null,
+      "price": 11.16,
+      "status": "WATCHING",
+      "stop_loss": 10.52,
+      "target_1": 12.65,
+      "target_2": 14.07,
+      "vol_pace": null
+    },
+    "PRCT": {
+      "bars_checked": 0,
+      "entry_trigger": 31.73,
+      "high": null,
+      "high_at": null,
+      "low": null,
+      "low_at": null,
+      "price": 30.13,
+      "status": "WATCHING",
+      "stop_loss": 30.06,
+      "target_1": 35.07,
+      "target_2": 38.41,
       "vol_pace": null
     },
     "RBLX": {
       "bars_checked": 0,
-      "entry_trigger": 79.78,
+      "entry_trigger": 80.2,
       "high": null,
       "high_at": null,
       "low": null,
       "low_at": null,
       "price": 78.7,
       "status": "WATCHING",
-      "stop_loss": 77.72,
-      "target_1": 83.9,
-      "target_2": 88.02,
+      "stop_loss": 77.21,
+      "target_1": 86.18,
+      "target_2": 92.16,
+      "vol_pace": null
+    },
+    "RDWR": {
+      "bars_checked": 0,
+      "entry_trigger": 53.93,
+      "high": null,
+      "high_at": null,
+      "low": null,
+      "low_at": null,
+      "price": 52.15,
+      "status": "WATCHING",
+      "stop_loss": 50.86,
+      "target_1": 60.07,
+      "target_2": 66.21,
       "vol_pace": null
     },
     "SLGL": {
       "bars_checked": 0,
-      "entry_trigger": 263.56,
+      "entry_trigger": 268.51,
       "high": null,
       "high_at": null,
       "low": null,
       "low_at": null,
       "price": 267.96,
       "status": "WATCHING",
-      "stop_loss": 246.76,
-      "target_1": 297.16,
-      "target_2": 330.76,
-      "vol_pace": 39.67
+      "stop_loss": 254.49,
+      "target_1": 296.55,
+      "target_2": 324.59,
+      "vol_pace": null
     }
   },
-  "tickers_checked": 15,
-  "window_end": "2027-01-01T13:15:49.798447+00:00",
-  "window_start": "2027-01-01T13:10:33.137971+00:00"
+  "tickers_checked": 17,
+  "window_end": "2027-01-01T13:20:34.744682+00:00",
+  "window_start": "2027-01-01T13:15:49.798447+00:00"
 }
